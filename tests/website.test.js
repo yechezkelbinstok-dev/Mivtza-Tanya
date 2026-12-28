@@ -25,7 +25,8 @@ test('administrator and bochur, start to finish', async () => {
   const url = `http://localhost:${server.address().port}/`;
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 2 });
+    const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 2 });
+    const page = await context.newPage();
     page.setDefaultTimeout(8000);
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/404/.test(m.text())) errors.push(m.text()); });
     page.on('dialog', d => d.accept());
@@ -81,7 +82,11 @@ test('administrator and bochur, start to finish', async () => {
     await go('marks'); await shot('phone-marks');
     await go('bochurim'); const code = await page.innerText('tbody tr:has-text("Mendel") code');
     await page.click('text=Sample Mendel'); await page.waitForSelector('#recode');
+    // A new tab is already signed in, until signing out.
+    const inNewTab = async selector => { const tab = await context.newPage(); await tab.goto(url); await tab.waitForSelector(selector, { timeout: 8000 }); await tab.close(); };
+    await inNewTab('#nav:visible');
     await page.click('#signout');
+    await inNewTab('[name=password]:visible');
     await page.fill('[name=code]', code.toLowerCase()); await page.click('text=Show my credits');
     await page.waitForSelector('h1:text("Sample Mendel")');
     assert.equal(await page.locator('nav:visible, #recode').count(), 0);

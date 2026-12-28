@@ -16,7 +16,7 @@ var SHIUR_FIRST = 0.85;
 var SHIUR_STEP = 0.2;
 var SHIUR_MARK_BONUS = 5;
 var PASS = 80;
-var SESSION_HOURS = 12;
+var SESSION_HOURS = 24 * 3650; // Signed in until signing out. Changing the password signs every device out.
 
 /* ------------------------------------------------------------------ */
 /* Calculations: plain JavaScript, nothing Google-specific.            */

@@ -5,7 +5,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const num = n => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const when = s => s ? new Date(s).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 
-let token = sessionStorage.getItem('tanya-token');
+let token = localStorage.getItem('tanya-token');
 let code = sessionStorage.getItem('tanya-code');
 let data = null;      // everything, for the administrator
 let mine = null;      // one bochur's own page
@@ -30,7 +30,7 @@ async function api(action, body) {
     throw new Error('The Google Sheet did not answer properly. The script may need to be deployed again with access set to "Anyone".');
   }
   if (!out.ok) {
-    if (out.signedOut) { token = null; sessionStorage.removeItem('tanya-token'); }
+    if (out.signedOut) { token = null; localStorage.removeItem('tanya-token'); }
     throw Object.assign(new Error(out.error), { signedOut: out.signedOut });
   }
   return out;
@@ -168,7 +168,7 @@ function signInPage() {
 
 const signIn = password => working('Signing in…', async () => {
   token = (await api('login', { password })).token;
-  sessionStorage.setItem('tanya-token', token);
+  localStorage.setItem('tanya-token', token);
   await loadData();
 });
 
@@ -182,7 +182,7 @@ function askAgain() {
     let ok = false;
     await working('Signing in…', async () => {
       token = (await api('login', { password })).token;
-      sessionStorage.setItem('tanya-token', token);
+      localStorage.setItem('tanya-token', token);
       ok = true;
     });
     if (ok) save(changesFrom(pending));
@@ -206,7 +206,7 @@ const openMine = value => working('Loading…', async () => {
 
 $('#signout').onclick = () => {
   if (!mayLeave()) return;
-  sessionStorage.removeItem('tanya-token');
+  localStorage.removeItem('tanya-token');
   sessionStorage.removeItem('tanya-code');
   token = code = data = mine = null;
   pending = {};

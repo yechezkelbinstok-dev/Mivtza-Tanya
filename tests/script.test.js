@@ -97,6 +97,7 @@ test('access: nothing without a password or code, and a code shows one bochur on
   const { g, token, save } = start();
   for (const t of [undefined, '', 'x', (Date.now() + 1e9) + '.abc', '1.' + token.split('.')[1]]) assert.equal(g.post({ action: 'load', token: t }).signedOut, true);
   assert.equal(g.post({ action: 'profile', code: '' }).ok, false);
+  assert.ok(Number(token.split('.')[0]) > Date.now() + 5 * 365 * 86400000, 'stays signed in');
   const c = g.post({ action: 'load', token }).data.bochurim[0].code;
   assert.match(c, /^[A-Z2-9]{10}$/);
   const p = g.post({ action: 'profile', code: c.toLowerCase() });
