@@ -38,79 +38,78 @@ test('administrator and bochur, start to finish', async () => {
     const go = async h => { await page.click(`#nav a[href="#${h}"]`); await page.waitForSelector(`#nav a[href="#${h}"][aria-current]`); };
     const pressSave = async () => { await page.click('#save'); await page.waitForSelector('#savebar', { state: 'hidden' }); };
     const f = (id, n, name) => `[data-key="mark|${id}|${n}|${name}"]`;
-    const line = (id, n) => page.innerText(`.row:has(${f(id, n, 'mark')}) .who p`);
-    const more = (id, n) => page.click(`.row:has(${f(id, n, 'mark')}) [data-more]`);
+    const line = (id, n) => page.locator(`.row:has(${f(id, n, 'mark')})`).evaluate(r => [r.querySelector('.sum').textContent, ...[...r.querySelectorAll('.res')].map(x => x.textContent)].join(' | '));
 
     // Anybody: pick a name.
-    await page.goto(url); await page.waitForSelector('.names a'); await shot('front');
-    assert.equal(await page.locator('.names a').count(), 28); assert.equal(await page.locator('.names b:text-is("Sample")').count(), 0);
+    await page.goto(url); await page.waitForSelector('.stand tbody tr'); await shot('front-empty');
+    assert.equal(await page.locator('#pick option').count(), 29); assert.equal(await page.locator('.stand tbody tr').count(), 28); assert.equal(await page.locator('td b:text-is("Sample")').count(), 0);
     await page.click('text=Administrator');
     await page.fill('[name=password]', 'wrong'); await page.click('#signin button'); await said('Wrong password'); await shot('signin');
     await page.fill('[name=password]', 'correct horse'); await page.click('#signin button');
-    await page.waitForSelector('text=Average per bochur');
+    await page.waitForSelector('#nav a[href="#marks"]');
 
     await go('settings');
     await page.fill('[data-key="test||1|due"]', '2026-11-10T21:00'); await pressSave();
     await go('marks');
     await page.fill(f('B001', 1, 'mark'), '78'); await page.press(f('B001', 1, 'mark'), 'Enter');
     assert.equal(await page.evaluate(() => document.activeElement.dataset.key), 'mark|B002|1|mark');
-    assert.equal(await page.isVisible(f('B001', 1, 'submitted')), false);
-    await more('B001', 1); assert.equal(await page.isVisible(f('B001', 1, 'override')), false);
+    assert.equal(await page.isVisible(f('B001', 1, 'override')), false);
     await page.fill(f('B001', 1, 'submitted'), '2026-11-11T20:00'); assert.equal(await page.isVisible(f('B001', 1, 'override')), true);
     await page.fill(f('B002', 1, 'mark'), '100');
-    await more('B002', 1); await page.fill(f('B002', 1, 'submitted'), '2026-11-12T20:00'); await page.fill(f('B002', 1, 'override'), '0');
+    await page.fill(f('B002', 1, 'submitted'), '2026-11-12T20:00'); await page.fill(f('B002', 1, 'override'), '0');
     // Moving around, or reloading, never loses what was typed.
     await go('home'); await go('marks'); await page.reload(); await page.waitForSelector(f('B001', 1, 'mark'));
-    assert.equal(await page.inputValue(f('B001', 1, 'mark')), '78'); assert.equal(await page.innerText('#savecount'), '5 changes');
+    assert.equal(await page.inputValue(f('B001', 1, 'mark')), '78'); assert.equal(await page.innerText('#savecount'), '5 changes not saved');
     // Nor does the password running out.
     expire = true; await page.click('#save'); await page.waitForSelector('#signin');
     await page.fill('[name=password]', 'correct horse'); await page.click('#signin button'); await page.waitForSelector(f('B001', 1, 'mark'));
     await pressSave();
-    assert.match(await line('B001', 1), /78 − 5 late = 73\. Below 80, 0 credits/);
-    assert.equal(await line('B002', 1), '10 credits');
+    assert.match(await line('B001', 1), /−5 late\. Final 73, 0 credits \| 73 \| 0/);
+    assert.equal(await line('B002', 1), 'Final 100, 10 credits | 100 | 10');
 
     await go('shiurim');
     await page.click('[data-all="1"]'); await page.check('[data-key="shiur|B001|2"]'); await page.check('[data-key="shiur|B001|3"]'); await pressSave(); await shot('shiurim');
-    await page.click('.grid a:text("Sample Mendel Alef")'); await page.click('text=Edit marks');
+    await page.click('.grid a:text("Sample Mendel Alef")'); await page.click('text=Edit his marks');
     for (const [n, m] of [[2, 92], [3, 60], [4, 97]]) await page.fill(f('B001', n, 'mark'), String(m));
     await pressSave();
-    assert.match(await line('B001', 1), /78 − 5 late \+ 10 Shiurim = 83\. 7 credits/);
-    assert.match(await line('B001', 4), /8\.5 \+ 3 for earlier tests = 11\.5 credits/);
-    await go('marks'); await page.click('[data-go="marks/1"]');
+    assert.match(await line('B001', 1), /−5 late, \+10 Shiurim\. Final 83, 7 credits/);
+    assert.match(await line('B001', 4), /Final 97, 11\.5 credits/);
+    await go('marks'); await page.click('.pick a[href="#marks/1"]');
     for (let i = 3; i <= 22; i++) await page.fill(f('B' + String(i).padStart(3, '0'), 1, 'mark'), String([108.33, 91.67, 87.5, 54.17, 100, 83][i % 6]));
-    await more('B005', 1); await page.fill(f('B005', 1, 'manual'), '0.83'); await page.fill(f('B005', 1, 'note'), 'Very nice work'); await shot('marks-open'); await pressSave(); await shot('marks');
+    await page.fill(f('B005', 1, 'manual'), '0.83'); await page.fill(f('B005', 1, 'note'), 'Very nice work'); await shot('marks-open'); await pressSave(); await shot('marks');
+    await page.click('.pick a[href="#marks/all"]'); await page.waitForSelector('td.low'); await shot('marks-all'); await page.click('.pick a[href="#marks/1"]');
 
-    await go('leaderboard');
+    await go('home');
     // 7 + 9.5 + 0 + 11.5 = 28 testing; .85 + 1.05 + 1.25 = 3.15 Shiurim
-    assert.match(await page.innerText('.board tbody tr:first-child'), /1\s+Sample Mendel Alef\s+28\s+3\.15\s+31\.15/);
-    const w = await page.$$eval('.board tbody tr', r => r.map(x => [[...x.querySelectorAll('.bars i')].reduce((s, i) => s + parseFloat(i.style.width), 0), parseFloat(x.querySelector('.total').textContent)]));
-    w.forEach(([share, v]) => assert.ok(Math.abs(share - v / w[0][1] * 100) < 0.01));
-    await shot('leaderboard');
-    await page.click('[data-sort=shiurCredits]'); assert.equal(await page.getAttribute('[data-sort=shiurCredits]', 'aria-pressed'), 'true'); await page.click('[data-sort=combined]');
-    await go('home'); await shot('home');
+    assert.match(await page.innerText('.stand tbody tr:first-child'), /1\s+Sample Mendel Alef\s+28\s+3\.15\s+31\.15/); await shot('board');
+    await page.click('[data-sort=shiurCredits]'); assert.equal(await page.locator('th[aria-sort] [data-sort=shiurCredits]').count(), 1); await page.click('[data-sort=combined]');
     await go('settings'); await page.fill('[data-key="settings|||max"]', '15'); await pressSave();
     assert.equal(await page.inputValue('[data-key="settings|||max"]'), '15'); await shot('settings');
     await page.fill('[data-key="settings|||max"]', '10'); await page.click('#discard'); assert.equal(await page.inputValue('[data-key="settings|||max"]'), '15');
 
-    const fits = async h => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, h + ' is too wide on a phone');
+    const fits = async h => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), h + ' is too wide');
+    for (const width of [961, 768, 360]) { await page.setViewportSize({ width, height: 800 }); for (const h of ['home', 'marks', 'shiurim', 'settings']) { await go(h); await fits(h + ' at ' + width); } }
     await page.setViewportSize({ width: 390, height: 800 });
-    for (const h of ['home', 'leaderboard', 'marks', 'shiurim', 'settings']) { await go(h); await fits(h); await shot('phone-' + h); }
-    await go('shiurim'); await page.click('[data-go="shiurim/4"]'); await page.waitForSelector('[data-key="shiur|B002|4"]');
+    for (const h of ['home', 'marks', 'shiurim', 'settings']) { await go(h); await fits(h); await shot('phone-' + h); }
+    await go('shiurim'); await page.click('.pick a[href="#shiurim/4"]'); await page.waitForSelector('[data-key="shiur|B002|4"]');
     await page.click('label:has([data-key="shiur|B002|4"])'); await pressSave();
     assert.equal(await page.isChecked('[data-key="shiur|B002|4"]'), true);
 
     // A new tab is already signed in, until signing out.
     const inNewTab = async selector => { const tab = await context.newPage(); await tab.goto(url); await tab.waitForSelector(selector, { timeout: 8000 }); await tab.close(); };
-    await inNewTab('#nav:visible');
-    await go('settings'); await page.click('#signout'); await page.waitForSelector('.names a');
-    await inNewTab('.names a'); await fits('front'); await shot('phone-front');
-    await page.click('.names a:has-text("Alef")'); await page.waitForSelector('h1:text("Sample Mendel Alef")');
-    assert.equal(await page.locator('#nav:visible, main input, a:has-text("Edit marks")').count(), 0);
+    await go('marks'); await page.click('.pick a[href="#marks/1"]'); await page.click('.row:has([data-key="mark|B001|1|mark"]) [data-more]');
+    assert.equal(await page.isVisible('[data-key="mark|B001|1|note"]'), true); await page.fill('[data-key="mark|B002|1|mark"]', '99'); await fits('open marks'); await shot('phone-marks-open'); await page.click('#discard');
+    await inNewTab('#nav a[href="#marks"]');
+    await go('settings'); await page.click('#signout'); await page.waitForSelector('.front .stand a');
+    await inNewTab('.front .stand a'); await fits('front'); await shot('phone-front');
+    await page.click('text=How credits work'); await page.waitForSelector('h1:text("How credits work")'); await fits('credits'); await shot('phone-credits'); await page.goBack();
+    await page.selectOption('#pick', { label: 'Sample Mendel Alef' }); await page.waitForSelector('h1:text("Sample Mendel Alef")');
+    assert.equal(await page.locator('main input, a[href="#marks"], a:has-text("Edit his marks")').count(), 0);
+    assert.match(await page.innerText('.log tbody tr:first-child'), /1\s+78\s+−5\s+\+10\s+83\s+7/);
     await fits('his page'); await shot('phone-bochur');
     await page.reload(); await page.waitForSelector('h1:text("Sample Mendel Alef")');
-    await page.emulateMedia({ colorScheme: 'dark' }); await shot('phone-bochur-dark');
-    await page.goBack(); await page.waitForSelector('.names a');
-    await page.setViewportSize({ width: 1200, height: 900 }); await page.click('.names a:has-text("Alef")'); await page.waitForSelector('.cover'); await shot('bochur-dark');
+    await page.click('#nav a[href="#home"]'); await page.waitForSelector('.stand .me:has-text("Alef")');
+    await page.setViewportSize({ width: 1200, height: 900 }); await shot('front'); await page.click('.stand a:has-text("Alef")'); await page.waitForSelector('.card20'); await shot('bochur');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); server.close(); }
 });
