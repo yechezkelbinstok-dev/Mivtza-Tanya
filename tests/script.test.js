@@ -42,22 +42,21 @@ test('final mark: late, adjustment, Shiurim bonus, limits', () => {
   assert.equal(d.bochurim[0].tests[1].bonus, 5);
   t = save(mark('B001', 1, { override: 0 })).bochurim[0].tests[0];
   assert.deepEqual([t.autoLate, t.late, t.final], [10, 0, 87]);
-  t = save(mark('B001', 1, { override: '' }), { type: 'bochur', id: 'B001', fields: { extraHours: 48 } }).bochurim[0].tests[0];
-  assert.deepEqual([t.status, t.final], ['Submitted', 87]);
-  t = save({ type: 'bochur', id: 'B001', fields: { extraHours: '', exempt: true } }).bochurim[0].tests[0];
-  assert.deepEqual([t.status, t.late], ['Late', 0]);
+  save(mark('B001', 1, { override: '' }));
   assert.equal(save(mark('B001', 1, { mark: 5, manual: -50 })).bochurim[0].tests[0].final, 0);
   assert.equal(save(mark('B001', 1, { mark: 105, manual: '' })).bochurim[0].tests[0].final, 100);
 });
 
-test('late penalty methods, maximum and grace', () => {
-  const { lateDeduction: d } = fake();
-  const s = o => ({ method: 'Per day', points: 5, max: null, grace: 0, ...o }), cats = [{ hours: 24, points: 10 }, { hours: 0, points: 3 }];
-  assert.deepEqual([d(1, s(), []), d(24 * H, s(), []), d(24 * H + 1, s(), []), d(999 * H, s({ max: 20 }), []), d(0, s(), [])], [5, 5, 10, 20, 0]);
-  assert.deepEqual([H, 24 * H, 25 * H].map(x => d(x, s({ method: 'Categories' }), cats)), [3, 3, 10]);
+test('late penalty: 5 a day up to 20, by default and when changed', () => {
+  const { lateDeduction: d } = fake(), s = { points: 5, max: 20 };
+  assert.deepEqual([0, 1, 24 * H, 24 * H + 1, 72 * H + 1, 999 * H].map(x => d(x, s)), [0, 5, 5, 10, 20, 20]);
+  assert.equal(d(240 * H, { points: 5, max: null }), 50);
   const { save, mark } = start();
-  const t = save({ type: 'settings', fields: { grace: 15 } }, { type: 'test', test: 1, fields: { due: '2026-11-10T21:00' } }, mark('B001', 1, { mark: 90, submitted: '2026-11-10T21:15' }), mark('B002', 1, { mark: 90, submitted: '2026-11-10T21:16' }));
-  assert.deepEqual(t.bochurim.map(b => b.tests[0].late), [0, 5]);
+  const due = { type: 'test', test: 1, fields: { due: '2026-11-10T21:00' } };
+  let r = save(due, mark('B001', 1, { mark: 90, submitted: '2026-11-10T21:00' }), mark('B002', 1, { mark: 90, submitted: '2026-11-30T21:00' }));
+  assert.deepEqual(r.bochurim.map(b => b.tests[0].late), [0, 20]);
+  r = save({ type: 'settings', fields: { points: 2, max: '' } });
+  assert.deepEqual(r.bochurim.map(b => b.tests[0].late), [0, 40]);
 });
 
 test('typing straight into the Sheet works, and sorting it is harmless', () => {

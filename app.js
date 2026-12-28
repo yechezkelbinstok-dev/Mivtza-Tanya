@@ -357,7 +357,7 @@ function bochurPage(id) {
     ${b.warnings.length ? `<div class="card notice"><h2>Please check</h2><ul>${b.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
     <div class="actions" style="margin-bottom:1rem"><button id="edit">Edit marks</button><button id="recode">New personal code</button><button id="toggle">${b.active ? 'Remove' : 'Bring back'}</button></div>
     ${breakdown(b)}
-    <div class="card"><h2>Details</h2><div class="fields"><label>Name${field(k('name'), b.name, 'required maxlength="100"')}</label><label>ID number (optional)${field(k('number'), b.number)}</label><label>Extra hours on every deadline${field(k('extraHours'), b.extraHours || '', 'type="number" min="0" step="any" placeholder="0"')}</label><label class="check">${tick(k('exempt'), b.exempt)}No automatic late penalties</label></div><p style="margin:.8rem 0 0">Personal code: <code>${esc(b.code)}</code></p></div>`;
+    <div class="card"><h2>Details</h2><div class="fields"><label>Name${field(k('name'), b.name, 'required maxlength="100"')}</label><label>ID number (optional)${field(k('number'), b.number)}</label></div><p style="margin:.8rem 0 0">Personal code: <code>${esc(b.code)}</code></p></div>`;
   $('#edit').hidden = !b.active;
   $('#edit').onclick = () => { markView = 'b' + b.id; location.hash = '#marks'; };
   const act = (question, fields, done) => { if (mayLeave() && confirm(question)) save([{ type: 'bochur', id: b.id, fields }], done); };
@@ -375,28 +375,17 @@ function settingsPage() {
   main.innerHTML = `<h1>Settings</h1>
     <div class="card"><h2>Tests and deadlines</h2><div class="scroll"><table><tbody>${data.tests.map(t => `<tr><td><label>Test ${t.n} name${field(`test||${t.n}|name`, t.name, 'required maxlength="100" style="min-width:130px"')}</label></td><td><label>Due${field(`test||${t.n}|due`, t.due, 'type="datetime-local"')}</label></td></tr>`).join('')}</tbody></table></div><p class="muted small" style="margin:.7rem 0 0">Times are in the Sheet's time zone: ${esc(data.timeZone)}.</p></div>
     <div class="card"><h2>Late penalties</h2><div class="fields">
-      <label>How to deduct<select data-key="${k('method')}" data-was="${esc(s.method)}">${['Per day', 'Categories'].map(m => `<option ${m === s.method ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
       <label>Points for each day late${field(k('points'), s.points, 'type="number" min="0" max="200" step="any"')}</label>
       <label>Maximum deduction (blank for none)${field(k('max'), s.max, 'type="number" min="0" max="200" step="any"')}</label>
-      <label>Grace period in minutes${field(k('grace'), s.grace, 'type="number" min="0" step="1"')}</label></div>
-      <p class="muted small" style="margin:.7rem 0 0">Any part of a day counts as a whole one.</p></div>
-    <form class="card" id="cats"><h2>Late categories</h2><p class="muted small">Used only when "How to deduct" is set to Categories. The longest time that he passed is the one that counts.</p><div id="catrows"></div><div class="actions"><button type="button" id="addcat">Add a category</button><button class="primary">Save categories</button></div></form>
+</div>
+      <p class="muted small" style="margin:.7rem 0 0">Any part of a day counts as a whole one. To forgive one late test, type 0 as its late deduction on the Marks page.</p></div>
     <div class="card"><label class="check">${tick(k('showBoard'), s.showBoard)}Bochurim can see the leaderboard with their personal code</label></div>`;
-  const row = c => { $('#catrows').insertAdjacentHTML('beforeend', `<div class="fields" style="margin-bottom:.6rem"><label>More than this many hours late<input name="hours" type="number" min="0" step="any" required value="${c.hours ?? ''}"></label><label>Points deducted<input name="points" type="number" min="0" max="200" step="any" required value="${c.points ?? ''}"></label><button type="button" data-drop>Remove</button></div>`); };
-  data.categories.forEach(row);
-  $('#addcat').onclick = () => row({});
-  $('#catrows').onclick = e => { if ('drop' in e.target.dataset) e.target.parentElement.remove(); };
-  $('#cats').onsubmit = e => {
-    e.preventDefault();
-    const list = [...$('#catrows').children].map(d => ({ hours: d.querySelector('[name=hours]').value, points: d.querySelector('[name=points]').value }));
-    save(changesFrom(pending).concat({ type: 'categories', list }));
-  };
 }
 
 function helpPage() {
   main.innerHTML = `<h1>Help</h1><div class="card"><h2>What to enter</h2>
     <p><b>Bochurim:</b> add names once. Each bochur gets a personal code for seeing his own page.</p>
-    <p><b>Settings:</b> set each test's due date and choose the late penalty.</p>
+    <p><b>Settings:</b> set each test's due date and how much a late test loses.</p>
     <p><b>Marks:</b> pick a test, then type each mark with its bonus question included, and when it was handed in.</p>
     <p><b>Shiurim:</b> tick what each bochur completed.</p>
     <p>Everything else is calculated when you press Save. You can also type in the Google Sheet. Reload this page to see changes made there.</p></div>

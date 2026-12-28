@@ -15,8 +15,6 @@ var SHIUR_MARK_BONUS = 5;
 var PASS = 80;
 var SESSION_HOURS = 12;
 
-var METHODS = ['Per day', 'Categories'];
-
 /* ------------------------------------------------------------------ */
 /* Calculations: plain JavaScript, nothing Google-specific.            */
 /* ------------------------------------------------------------------ */
@@ -41,21 +39,11 @@ function testCredits(mark, previous) {
 /** Credits for the nth completed Shiur (n starts at 1). */
 function shiurCredits(n) { return round2(SHIUR_FIRST + SHIUR_STEP * (n - 1)); }
 
-/** Automatic deduction for a test that is lateMs late (already past the grace period). */
-function lateDeduction(lateMs, settings, categories) {
+/** Automatic deduction: points for each day late, up to the maximum. Any part of a day counts. */
+function lateDeduction(lateMs, settings) {
   if (lateMs <= 0) return 0;
-  var hours = lateMs / 3600000;
-  var points = 0;
-  if (settings.method === 'Categories') {
-    var best = -1;
-    categories.forEach(function (c) {
-      if (hours > c.hours && c.hours > best) { best = c.hours; points = c.points; }
-    });
-  } else {
-    points = Math.ceil(hours / 24) * settings.points;
-  }
-  if (settings.max !== null) points = Math.min(points, settings.max);
-  return round2(points);
+  var points = Math.ceil(lateMs / 86400000) * settings.points;
+  return round2(settings.max === null ? points : Math.min(points, settings.max));
 }
 
 function lateText(ms) {
@@ -74,7 +62,7 @@ function computeBochur(b, data, now) {
   var tests = data.tests.map(function (t) {
     var r = marks[t.n] || {};
     var hasMark = typeof r.mark === 'number';
-    var due = t.due === null ? null : t.due + b.extraHours * 3600000;
+    var due = t.due;
     var out = {
       n: t.n, name: t.name, due: due,
       mark: hasMark ? r.mark : null,
@@ -88,10 +76,10 @@ function computeBochur(b, data, now) {
     (r.problems || []).forEach(function (p) { warnings.push(t.name + ': ' + p); });
 
     var over = out.submitted && due !== null ? out.submitted - due : 0;
-    if (over > data.settings.grace * 60000) {
+    if (over > 0) {
       out.lateMs = over;
       out.lateText = lateText(over);
-      out.autoLate = b.exempt ? 0 : lateDeduction(over, data.settings, data.categories);
+      out.autoLate = lateDeduction(over, data.settings);
       late++;
     }
     out.late = out.override !== null ? out.override : out.autoLate;
@@ -138,7 +126,7 @@ function computeBochur(b, data, now) {
   });
 
   return {
-    id: b.id, name: b.name, number: b.number, active: b.active, exempt: b.exempt, extraHours: b.extraHours,
+    id: b.id, name: b.name, number: b.number, active: b.active,
     tests: tests, shiurim: shiurim, warnings: warnings,
     testsDone: completed, shiurimDone: done, lateCount: late,
     testing: round2(testing), shiurCredits: round2(shiurTotal), combined: round2(testing + shiurTotal),
@@ -184,25 +172,21 @@ function compute(data, now) {
 /* ------------------------------------------------------------------ */
 
 var S = {
-  help: 'Instructions', settings: 'Settings', categories: 'Late categories', tests: 'Tests',
+  help: 'Instructions', settings: 'Settings', tests: 'Tests',
   bochurim: 'Bochurim', marks: 'Marks', shiurim: 'Shiurim', board: 'Leaderboard'
 };
 var DATE_FORMAT = 'yyyy-mm-dd hh:mm';
 var HEAD = {
   settings: ['Setting', 'Value', 'What it does'],
-  categories: ['More than this many hours late', 'Points deducted'],
   tests: ['Test', 'Name', 'Due date and time'],
-  bochurim: ['ID', 'Name', 'ID number (optional)', 'Active', 'Exempt from late penalties', 'Extra hours on every deadline',
-    'Personal code', 'Testing credits', 'Shiurim credits', 'Combined credits', 'Rank'],
+  bochurim: ['ID', 'Name', 'ID number (optional)', 'Active',  'Personal code', 'Testing credits', 'Shiurim credits', 'Combined credits', 'Rank'],
   marks: ['ID', 'Name', 'Test', 'Original mark', 'Submitted', 'Manual adjustment (+/-)', 'Set late deduction (blank = automatic)',
     'Note (bochur can see it)', 'Status', 'Late by', 'Automatic late deduction', 'Shiurim bonus', 'Final mark', 'Completed test #', 'Credits'],
   board: ['Rank', 'Name', 'Testing credits', 'Shiurim credits', 'Combined credits']
 };
 var SETTINGS = [
-  ['Late method', 'Per day', 'Per day or Categories (see the "Late categories" tab)'],
   ['Points deducted', 5, 'Points off for each day late. Any part of a day counts as a whole one'],
   ['Maximum deduction', 20, 'The most a late test can lose. Leave blank for no maximum'],
-  ['Grace minutes', 0, 'A test this many minutes late or less still counts as on time'],
   ['Bochurim see leaderboard', 'Yes', 'Yes or No. Whether a bochur who enters his personal code also sees the leaderboard']
 ];
 
@@ -216,7 +200,7 @@ function onOpen() {
 
 function onEdit(e) {
   var name = e && e.range ? e.range.getSheet().getName() : '';
-  if ([S.settings, S.categories, S.tests, S.bochurim, S.marks, S.shiurim].indexOf(name) >= 0) refresh();
+  if ([S.settings, S.tests, S.bochurim, S.marks, S.shiurim].indexOf(name) >= 0) refresh();
 }
 
 function book() { return SpreadsheetApp.getActiveSpreadsheet(); }
@@ -245,10 +229,8 @@ function setup() {
     if (key === 'settings') {
       sh.getRange(2, 1, SETTINGS.length, 3).setValues(SETTINGS);
       sh.setColumnWidth(1, 200); sh.setColumnWidth(3, 600);
-      dropdown(sh.getRange(2, 2), METHODS);
-      dropdown(sh.getRange(6, 2), ['Yes', 'No']);
+      dropdown(sh.getRange(4, 2), ['Yes', 'No']);
     }
-    if (key === 'categories') sh.getRange(2, 1, 3, 2).setValues([[0, 5], [24, 10], [72, 20]]);
     if (key === 'tests') {
       var list = [];
       for (var i = 1; i <= TESTS; i++) list.push([i, 'Test ' + i, '']);
@@ -258,9 +240,9 @@ function setup() {
     }
     if (key === 'bochurim') {
       sh.getRange(2, 1, rows, 3).setNumberFormat('@');
-      sh.getRange(2, 7, rows, 1).setNumberFormat('@');
+      sh.getRange(2, 5, rows, 1).setNumberFormat('@');
       sh.setColumnWidth(2, 200);
-      computed(sh, 1, 1); computed(sh, 7, 5);
+      computed(sh, 1, 1); computed(sh, 5, 5);
     }
     if (key === 'marks') {
       sh.getRange(2, 1, rows, 2).setNumberFormat('@');
@@ -320,7 +302,7 @@ function number(v) {
 /** Gives every named bochur an ID, a code, and his rows in Marks and Shiurim. */
 function ensureRows() {
   var bs = sheet('bochurim'), ms = sheet('marks'), ss = sheet('shiurim');
-  var people = rowsOf(bs, 7), marks = rowsOf(ms, 3), shiurim = rowsOf(ss, 1);
+  var people = rowsOf(bs, 5), marks = rowsOf(ms, 3), shiurim = rowsOf(ss, 1);
   var top = 0;
   // Old IDs still in Marks or Shiurim are never handed to somebody new.
   people.concat(marks, shiurim).forEach(function (r) {
@@ -330,14 +312,13 @@ function ensureRows() {
   var ids = {}, codes = {}, list = [];
   people.forEach(function (r, i) {
     if (!text(r[1])) return;
-    var id = text(r[0]), code = text(r[6]);
+    var id = text(r[0]), code = text(r[4]);
     if (!id || ids[id]) {
       id = 'B' + ('00' + (++top)).slice(-Math.max(3, String(top).length));
       bs.getRange(i + 2, 1).setValue(id);
     }
-    if (!code || codes[code]) { code = newCode(); bs.getRange(i + 2, 7).setValue(code); }
+    if (!code || codes[code]) { code = newCode(); bs.getRange(i + 2, 5).setValue(code); }
     if (r[3] === '') bs.getRange(i + 2, 4).insertCheckboxes().setValue(true);
-    if (r[4] === '') bs.getRange(i + 2, 5).insertCheckboxes().setValue(false);
     ids[id] = codes[code] = true;
     list.push({ id: id, name: safeText(r[1]) });
   });
@@ -366,22 +347,11 @@ function readAll() {
     if (n === undefined || n < 0) { problems.push('Settings: "' + name + '" is not a valid number'); return fallback; }
     return n === null ? fallback : n;
   }
-  if (METHODS.indexOf(text(set['Late method'])) < 0) problems.push('Settings: "Late method" must be one of ' + METHODS.join(', '));
   var settings = {
-    method: METHODS.indexOf(text(set['Late method'])) < 0 ? METHODS[0] : text(set['Late method']),
     points: setting('Points deducted', 0),
     max: setting('Maximum deduction', null),
-    grace: setting('Grace minutes', 0),
     showBoard: text(set['Bochurim see leaderboard']).toLowerCase() === 'yes'
   };
-
-  var categories = [];
-  rowsOf(sheet('categories'), 2).forEach(function (r) {
-    var h = number(r[0]), p = number(r[1]);
-    if (h === null && p === null) return;
-    if (h === null || p === null || h === undefined || p === undefined || h < 0 || p < 0) problems.push('Late categories: a row is incomplete or not a number');
-    else categories.push({ hours: h, points: p });
-  });
 
   var tests = [];
   var testRows = rowsOf(sheet('tests'), 3);
@@ -392,12 +362,9 @@ function readAll() {
     tests.push({ n: n, name: name, due: isDate(row[2]) ? row[2].getTime() : null });
   }
 
-  var bochurim = rowsOf(sheet('bochurim'), 7).filter(function (r) { return text(r[0]) && text(r[1]); }).map(function (r) {
-    var extra = number(r[5]);
-    if (extra === undefined || extra < 0) problems.push(text(r[1]) + ': extra hours is not a valid number');
+  var bochurim = rowsOf(sheet('bochurim'), 5).filter(function (r) { return text(r[0]) && text(r[1]); }).map(function (r) {
     return {
-      id: text(r[0]), name: text(r[1]), number: text(r[2]), active: r[3] !== false, exempt: r[4] === true,
-      extraHours: extra > 0 ? extra : 0, code: text(r[6])
+      id: text(r[0]), name: text(r[1]), number: text(r[2]), active: r[3] !== false, code: text(r[4])
     };
   });
 
@@ -419,7 +386,7 @@ function readAll() {
   rowsOf(sheet('shiurim'), SHIURIM + 2).forEach(function (r) {
     if (text(r[0])) shiurim[text(r[0])] = r.slice(2).map(function (v) { return v === true; });
   });
-  return { settings: settings, categories: categories, tests: tests, bochurim: bochurim, marks: marks, shiurim: shiurim, problems: problems };
+  return { settings: settings, tests: tests, bochurim: bochurim, marks: marks, shiurim: shiurim, problems: problems };
 }
 
 /** Writes the calculated columns only, never the ones people type in. */
@@ -436,7 +403,7 @@ function writeResults(result) {
     }));
   }
   function name(b) { return [safeText(b.name)]; }
-  fill('bochurim', 8, 4, function (b) { return [b.testing, b.shiurCredits, b.combined, b.rank || '']; });
+  fill('bochurim', 6, 4, function (b) { return [b.testing, b.shiurCredits, b.combined, b.rank || '']; });
   fill('marks', 2, 1, name);
   fill('marks', 9, 7, function (b, r) {
     var t = b.tests[Number(r[2]) - 1];
@@ -577,7 +544,7 @@ function adminView(data, result) {
   data.bochurim.forEach(function (b) { codes[b.id] = b.code; });
   result.bochurim.forEach(function (b) { b.code = codes[b.id]; withLocalTimes(b); });
   return {
-    timeZone: book().getSpreadsheetTimeZone(), settings: data.settings, categories: data.categories, problems: data.problems,
+    timeZone: book().getSpreadsheetTimeZone(), settings: data.settings, problems: data.problems,
     tests: data.tests.map(function (t) { return { n: t.n, name: t.name, due: localTime(t.due) }; }),
     bochurim: result.bochurim, summary: result.summary
   };
@@ -647,9 +614,7 @@ function save(changes) {
         if (has('name')) put('bochurim', b, 2, needName(f.name));
         if (has('number')) put('bochurim', b, 3, safeText(f.number, 50));
         if (has('active')) put('bochurim', b, 4, f.active === true);
-        if (has('exempt')) put('bochurim', b, 5, f.exempt === true);
-        if (has('extraHours')) put('bochurim', b, 6, needNumber(f.extraHours, 'Extra hours', 0, 10000));
-        if (f.newCode) put('bochurim', b, 7, newCode());
+        if (f.newCode) put('bochurim', b, 5, newCode());
       } else if (c.type === 'mark') {
         var m = rowIndex.marks[c.id + '|' + whole(c.test, TESTS)];
         if (has('mark')) put('marks', m, 4, needNumber(f.mark, 'A mark', 0, 200));
@@ -667,26 +632,9 @@ function save(changes) {
       } else if (c.type === 'settings') {
         var at = {};
         rowsOf(sheet('settings'), 1).forEach(function (r, i) { at[text(r[0])] = i + 2; });
-        if (has('method')) {
-          if (METHODS.indexOf(f.method) < 0) throw new Error('Unknown late method.');
-          put('settings', at['Late method'], 2, f.method);
-        }
         if (has('points')) put('settings', at['Points deducted'], 2, needNumber(f.points, 'Points deducted', 0, 200));
         if (has('max')) put('settings', at['Maximum deduction'], 2, needNumber(f.max, 'Maximum deduction', 0, 200));
-        if (has('grace')) put('settings', at['Grace minutes'], 2, needNumber(f.grace, 'Grace minutes', 0, 100000));
         if (has('showBoard')) put('settings', at['Bochurim see leaderboard'], 2, f.showBoard ? 'Yes' : 'No');
-      } else if (c.type === 'categories') {
-        var list = (c.list || []).map(function (r) {
-          var h = needNumber(r.hours, 'Hours late', 0, 100000), p = needNumber(r.points, 'Points deducted', 0, 200);
-          if (h === '' || p === '') throw new Error('Each late category needs both hours and points.');
-          return [h, p];
-        });
-        var old = rowsOf(sheet('categories'), 2).length;
-        if (list.length > 50) throw new Error('Too many late categories.');
-        for (var i = 0; i < Math.max(old, list.length); i++) {
-          put('categories', i + 2, 1, list[i] ? list[i][0] : '');
-          put('categories', i + 2, 2, list[i] ? list[i][1] : '');
-        }
       } else throw new Error('Unknown change.');
     });
     writes.forEach(function (w) { sheet(w[0]).getRange(w[1], w[2]).setValue(w[3]); });
@@ -707,7 +655,7 @@ var HELP = [
   'Manual adjustment: 3 adds three points, -3 takes three away.',
   'Set late deduction: leave blank for the automatic amount. Type 0 to forgive the lateness, or any number to use instead.',
   'Shiurim: tick each completed Shiur. His credits and his test bonus update by themselves.',
-  'Settings: choose how late penalties work.',
+  'Settings: how many points a late test loses each day, and the most it can lose.',
   '',
   'FINAL MARK = original mark - late deduction + manual adjustment + 5 for each completed Shiur of that test, up to 100.',
   'TEST CREDITS = 7 (80-89), 8.5 (90-99) or 10 (100), plus 1 for each test completed before it. Tests go in test-number order.',

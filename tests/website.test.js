@@ -71,8 +71,8 @@ test('administrator and bochur, start to finish', async () => {
     await page.hover('.plot'); assert.match(await page.innerText('#tip'), /Testing: 28/); await shot('leaderboard');
     assert.equal(await page.locator('td b:text("Sample")').count(), 0);
     await go('dashboard'); await shot('dashboard');
-    await go('settings'); await page.selectOption('[data-key="settings|||method"]', 'Categories'); await page.click('text=Save categories'); await said('Saved');
-    assert.equal(await page.inputValue('[data-key="settings|||method"]'), 'Categories'); await shot('settings');
+    await go('settings'); await page.fill('[data-key="settings|||max"]', '15'); await pressSave();
+    assert.equal(await page.inputValue('[data-key="settings|||max"]'), '15'); await shot('settings');
 
     await page.setViewportSize({ width: 390, height: 800 });
     for (const h of ['dashboard', 'leaderboard', 'marks', 'shiurim', 'bochurim', 'settings', 'help']) {
