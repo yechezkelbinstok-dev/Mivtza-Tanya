@@ -54,7 +54,6 @@ test('late penalty methods, maximum and grace', () => {
   const { lateDeduction: d } = fake();
   const s = o => ({ method: 'Per day', points: 5, max: null, grace: 0, ...o }), cats = [{ hours: 24, points: 10 }, { hours: 0, points: 3 }];
   assert.deepEqual([d(1, s(), []), d(24 * H, s(), []), d(24 * H + 1, s(), []), d(999 * H, s({ max: 20 }), []), d(0, s(), [])], [5, 5, 10, 20, 0]);
-  assert.equal(d(2.5 * H, s({ method: 'Per hour', points: 1 }), []), 3);
   assert.deepEqual([H, 24 * H, 25 * H].map(x => d(x, s({ method: 'Categories' }), cats)), [3, 3, 10]);
   const { save, mark } = start();
   const t = save({ type: 'settings', fields: { grace: 15 } }, { type: 'test', test: 1, fields: { due: '2026-11-10T21:00' } }, mark('B001', 1, { mark: 90, submitted: '2026-11-10T21:15' }), mark('B002', 1, { mark: 90, submitted: '2026-11-10T21:16' }));

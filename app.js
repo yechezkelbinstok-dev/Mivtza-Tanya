@@ -375,11 +375,11 @@ function settingsPage() {
   main.innerHTML = `<h1>Settings</h1>
     <div class="card"><h2>Tests and deadlines</h2><div class="scroll"><table><tbody>${data.tests.map(t => `<tr><td><label>Test ${t.n} name${field(`test||${t.n}|name`, t.name, 'required maxlength="100" style="min-width:130px"')}</label></td><td><label>Due${field(`test||${t.n}|due`, t.due, 'type="datetime-local"')}</label></td></tr>`).join('')}</tbody></table></div><p class="muted small" style="margin:.7rem 0 0">Times are in the Sheet's time zone: ${esc(data.timeZone)}.</p></div>
     <div class="card"><h2>Late penalties</h2><div class="fields">
-      <label>How to deduct<select data-key="${k('method')}" data-was="${esc(s.method)}">${['Per day', 'Per hour', 'Categories'].map(m => `<option ${m === s.method ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
-      <label>Points for each day or hour${field(k('points'), s.points, 'type="number" min="0" max="200" step="any"')}</label>
+      <label>How to deduct<select data-key="${k('method')}" data-was="${esc(s.method)}">${['Per day', 'Categories'].map(m => `<option ${m === s.method ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
+      <label>Points for each day late${field(k('points'), s.points, 'type="number" min="0" max="200" step="any"')}</label>
       <label>Maximum deduction (blank for none)${field(k('max'), s.max, 'type="number" min="0" max="200" step="any"')}</label>
       <label>Grace period in minutes${field(k('grace'), s.grace, 'type="number" min="0" step="1"')}</label></div>
-      <p class="muted small" style="margin:.7rem 0 0">Any part of a day or hour counts as a whole one.</p></div>
+      <p class="muted small" style="margin:.7rem 0 0">Any part of a day counts as a whole one.</p></div>
     <form class="card" id="cats"><h2>Late categories</h2><p class="muted small">Used only when "How to deduct" is set to Categories. The longest time that he passed is the one that counts.</p><div id="catrows"></div><div class="actions"><button type="button" id="addcat">Add a category</button><button class="primary">Save categories</button></div></form>
     <div class="card"><label class="check">${tick(k('showBoard'), s.showBoard)}Bochurim can see the leaderboard with their personal code</label></div>`;
   const row = c => { $('#catrows').insertAdjacentHTML('beforeend', `<div class="fields" style="margin-bottom:.6rem"><label>More than this many hours late<input name="hours" type="number" min="0" step="any" required value="${c.hours ?? ''}"></label><label>Points deducted<input name="points" type="number" min="0" max="200" step="any" required value="${c.points ?? ''}"></label><button type="button" data-drop>Remove</button></div>`); };

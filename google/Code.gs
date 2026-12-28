@@ -15,7 +15,7 @@ var SHIUR_MARK_BONUS = 5;
 var PASS = 80;
 var SESSION_HOURS = 12;
 
-var METHODS = ['Per day', 'Per hour', 'Categories'];
+var METHODS = ['Per day', 'Categories'];
 
 /* ------------------------------------------------------------------ */
 /* Calculations: plain JavaScript, nothing Google-specific.            */
@@ -52,7 +52,7 @@ function lateDeduction(lateMs, settings, categories) {
       if (hours > c.hours && c.hours > best) { best = c.hours; points = c.points; }
     });
   } else {
-    points = Math.ceil(settings.method === 'Per hour' ? hours : hours / 24) * settings.points;
+    points = Math.ceil(hours / 24) * settings.points;
   }
   if (settings.max !== null) points = Math.min(points, settings.max);
   return round2(points);
@@ -199,8 +199,8 @@ var HEAD = {
   board: ['Rank', 'Name', 'Testing credits', 'Shiurim credits', 'Combined credits']
 };
 var SETTINGS = [
-  ['Late method', 'Per day', 'Per day, Per hour or Categories (see the "Late categories" tab)'],
-  ['Points deducted', 5, 'Points off for each day or hour late. Any part of a day or hour counts as a whole one'],
+  ['Late method', 'Per day', 'Per day or Categories (see the "Late categories" tab)'],
+  ['Points deducted', 5, 'Points off for each day late. Any part of a day counts as a whole one'],
   ['Maximum deduction', 20, 'The most a late test can lose. Leave blank for no maximum'],
   ['Grace minutes', 0, 'A test this many minutes late or less still counts as on time'],
   ['Bochurim see leaderboard', 'Yes', 'Yes or No. Whether a bochur who enters his personal code also sees the leaderboard']
