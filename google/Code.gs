@@ -93,7 +93,6 @@ function computeBochur(b, data, now) {
       else if (due !== null && due < now) out.status = 'Missed';
       return out;
     }
-    if (!out.submitted) warnings.push(t.name + ': has a mark but no submission date, so lateness was not checked');
     if (r.mark > 0 && r.mark <= 1) warnings.push(t.name + ': mark is ' + r.mark + '. Type 85, not 85%');
 
     out.status = out.lateMs ? 'Late' : 'Submitted';
@@ -115,7 +114,7 @@ function computeBochur(b, data, now) {
   }
 
   return {
-    id: b.id, name: b.name, number: b.number, active: b.active,
+    id: b.id, name: b.name, active: b.active,
     tests: tests, shiurim: shiurim, warnings: warnings,
     testsDone: completed, shiurimDone: done, lateCount: late,
     testing: round2(testing), shiurCredits: round2(shiurTotal), combined: round2(testing + shiurTotal),
@@ -130,27 +129,16 @@ function compute(data, now) {
     b.rank = 1 + active.filter(function (o) { return o.combined > b.combined; }).length;
   });
   function sum(f) { return round2(active.reduce(function (s, b) { return s + f(b); }, 0)); }
-  var n = active.length;
-  var rate = function (x, of) { return of ? Math.round(1000 * x / of) / 10 : 0; };
+  var n = active.length, combined = sum(function (b) { return b.combined; });
   return {
     bochurim: all,
     summary: {
       count: n,
       testing: sum(function (b) { return b.testing; }),
       shiurim: sum(function (b) { return b.shiurCredits; }),
-      combined: sum(function (b) { return b.combined; }),
-      average: n ? round2(sum(function (b) { return b.combined; }) / n) : 0,
-      highest: n ? Math.max.apply(null, active.map(function (b) { return b.combined; })) : 0,
-      late: sum(function (b) { return b.lateCount; }),
-      testRate: rate(sum(function (b) { return b.testsDone; }), n * TESTS),
-      shiurRate: rate(sum(function (b) { return b.shiurimDone; }), n * SHIURIM),
-      perTest: data.tests.map(function (t, i) {
-        return {
-          name: t.name,
-          tests: rate(sum(function (b) { return b.tests[i].final !== null ? 1 : 0; }), n),
-          shiurim: rate(sum(function (b) { return (b.shiurim[2 * i].done ? 1 : 0) + (b.shiurim[2 * i + 1].done ? 1 : 0); }), n * 2)
-        };
-      })
+      combined: combined,
+      average: n ? round2(combined / n) : 0,
+      late: sum(function (b) { return b.lateCount; })
     }
   };
 }
@@ -167,15 +155,15 @@ var DATE_FORMAT = 'yyyy-mm-dd hh:mm';
 var HEAD = {
   settings: ['Setting', 'Value', 'What it does'],
   tests: ['Test', 'Name', 'Due date and time'],
-  bochurim: ['ID', 'Name', 'ID number (optional)', 'Active',  'Personal code', 'Testing credits', 'Shiurim credits', 'Combined credits', 'Rank'],
+  bochurim: ['ID', 'Name', 'Active', 'Testing credits', 'Shiurim credits', 'Combined credits', 'Rank'],
   marks: ['ID', 'Name', 'Test', 'Original mark', 'Submitted', 'Manual adjustment (+/-)', 'Set late deduction (blank = automatic)',
-    'Note (bochur can see it)', 'Status', 'Late by', 'Automatic late deduction', 'Shiurim bonus', 'Final mark', 'Completed test #', 'Credits'],
+    'Note (shows on his page)', 'Status', 'Late by', 'Automatic late deduction', 'Shiurim bonus', 'Final mark', 'Completed test #', 'Credits'],
   board: ['Rank', 'Name', 'Testing credits', 'Shiurim credits', 'Combined credits']
 };
 var SETTINGS = [
   ['Points deducted', 5, 'Points off for each day late. Any part of a day counts as a whole one'],
   ['Maximum deduction', 20, 'The most a late test can lose. Leave blank for no maximum'],
-  ['Bochurim see leaderboard', 'Yes', 'Yes or No. Whether a bochur who enters his personal code also sees the leaderboard']
+  ['Bochurim see leaderboard', 'Yes', 'Yes or No. Whether the leaderboard shows on the bochurim\'s pages']
 ];
 
 function onOpen() {
@@ -227,10 +215,9 @@ function setup() {
       sh.setColumnWidth(3, 170);
     }
     if (key === 'bochurim') {
-      sh.getRange(2, 1, rows, 3).setNumberFormat('@');
-      sh.getRange(2, 5, rows, 1).setNumberFormat('@');
+      sh.getRange(2, 1, rows, 2).setNumberFormat('@');
       sh.setColumnWidth(2, 200);
-      computed(sh, 1, 1); computed(sh, 5, 5);
+      computed(sh, 1, 1); computed(sh, 4, 4);
     }
     if (key === 'marks') {
       sh.getRange(2, 1, rows, 2).setNumberFormat('@');
@@ -287,27 +274,26 @@ function number(v) {
   return isFinite(n) ? n : undefined;
 }
 
-/** Gives every named bochur an ID, a code, and his rows in Marks and Shiurim. */
+/** Gives every named bochur an ID and his rows in Marks and Shiurim. */
 function ensureRows() {
   var bs = sheet('bochurim'), ms = sheet('marks'), ss = sheet('shiurim');
-  var people = rowsOf(bs, 5), marks = rowsOf(ms, 3), shiurim = rowsOf(ss, 1);
+  var people = rowsOf(bs, 3), marks = rowsOf(ms, 3), shiurim = rowsOf(ss, 1);
   var top = 0;
   // Old IDs still in Marks or Shiurim are never handed to somebody new.
   people.concat(marks, shiurim).forEach(function (r) {
     var m = /^B(\d+)$/.exec(text(r[0]));
     if (m) top = Math.max(top, Number(m[1]));
   });
-  var ids = {}, codes = {}, list = [];
+  var ids = {}, list = [];
   people.forEach(function (r, i) {
     if (!text(r[1])) return;
-    var id = text(r[0]), code = text(r[4]);
+    var id = text(r[0]);
     if (!id || ids[id]) {
       id = 'B' + ('00' + (++top)).slice(-Math.max(3, String(top).length));
       bs.getRange(i + 2, 1).setValue(id);
     }
-    if (!code || codes[code]) { code = newCode(); bs.getRange(i + 2, 5).setValue(code); }
-    if (r[3] === '') bs.getRange(i + 2, 4).insertCheckboxes().setValue(true);
-    ids[id] = codes[code] = true;
+    if (r[2] === '') bs.getRange(i + 2, 3).insertCheckboxes().setValue(true);
+    ids[id] = true;
     list.push({ id: id, name: safeText(r[1]) });
   });
   var have = {};
@@ -350,10 +336,8 @@ function readAll() {
     tests.push({ n: n, name: name, due: isDate(row[2]) ? row[2].getTime() : null });
   }
 
-  var bochurim = rowsOf(sheet('bochurim'), 5).filter(function (r) { return text(r[0]) && text(r[1]); }).map(function (r) {
-    return {
-      id: text(r[0]), name: text(r[1]), number: text(r[2]), active: r[3] !== false, code: text(r[4])
-    };
+  var bochurim = rowsOf(sheet('bochurim'), 3).filter(function (r) { return text(r[0]) && text(r[1]); }).map(function (r) {
+    return { id: text(r[0]), name: text(r[1]), active: r[2] !== false };
   });
 
   var marks = {};
@@ -391,7 +375,7 @@ function writeResults(result) {
     }));
   }
   function name(b) { return [safeText(b.name)]; }
-  fill('bochurim', 6, 4, function (b) { return [b.testing, b.shiurCredits, b.combined, b.rank || '']; });
+  fill('bochurim', 4, 4, function (b) { return [b.testing, b.shiurCredits, b.combined, b.rank || '']; });
   fill('marks', 2, 1, name);
   fill('marks', 9, 7, function (b, r) {
     var t = b.tests[Number(r[2]) - 1];
@@ -456,15 +440,6 @@ function storePassword(password) {
   return 'Password saved.';
 }
 
-/** 10 letters and digits, without lookalikes such as O and 0. */
-function newCode() {
-  var letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  var random = Utilities.getUuid().slice(0, 13).replace('-', '') + Utilities.getUuid().slice(0, 13).replace('-', '');
-  var code = '';
-  for (var i = 0; i < 10; i++) code += letters[parseInt(random.substr(i * 2, 2), 16) % 32];
-  return code;
-}
-
 function sign(expires, secret) { return hex(Utilities.computeHmacSha256Signature('admin|' + expires, secret)); }
 
 function login(password) {
@@ -501,7 +476,8 @@ function doPost(e) {
   try {
     var req = JSON.parse(e.postData.contents);
     if (req.action === 'login') out = { token: login(req.password) };
-    else if (req.action === 'profile') out = { profile: profile(req.code) };
+    else if (req.action === 'names') out = { names: names() };
+    else if (req.action === 'profile') out = { profile: profile(req.id) };
     else {
       requireAdmin(req.token);
       if (req.action === 'load') out = { data: load() };
@@ -528,9 +504,7 @@ function withLocalTimes(b) {
 }
 
 function adminView(data, result) {
-  var codes = {};
-  data.bochurim.forEach(function (b) { codes[b.id] = b.code; });
-  result.bochurim.forEach(function (b) { b.code = codes[b.id]; withLocalTimes(b); });
+  result.bochurim.forEach(withLocalTimes);
   return {
     timeZone: book().getSpreadsheetTimeZone(), settings: data.settings, problems: data.problems,
     tests: data.tests.map(function (t) { return { n: t.n, name: t.name, due: localTime(t.due) }; }),
@@ -538,15 +512,17 @@ function adminView(data, result) {
   };
 }
 
-function profile(code) {
-  code = text(code).toUpperCase().replace(/[\s-]/g, '');
-  var data = readAll();
-  var me = data.bochurim.filter(function (b) { return code && b.code === code && b.active; })[0];
-  if (!me) throw new Error('That code was not found.');
-  var result = compute(data, Date.now());
-  var mine = withLocalTimes(result.bochurim.filter(function (b) { return b.id === me.id; })[0]);
+/** Open to everybody: the names to choose from, and one bochur's own page. */
+function names() {
+  return readAll().bochurim.filter(function (b) { return b.active; }).map(function (b) { return { id: b.id, name: b.name }; });
+}
+
+function profile(id) {
+  var data = readAll(), result = compute(data, Date.now());
+  var mine = result.bochurim.filter(function (b) { return b.id === id && b.active; })[0];
+  if (!mine) throw new Error('That name was not found.');
+  withLocalTimes(mine);
   delete mine.warnings;
-  delete mine.number;
   return { bochur: mine, board: data.settings.showBoard ? leaderboard(result) : null };
 }
 
@@ -566,23 +542,16 @@ function needDate(v, label) {
 function safeText(v, max) {
   return text(v).replace(/^[=+\s]+/, '').slice(0, max || 200);
 }
-function needName(v) {
-  var name = safeText(v, 100);
-  if (!name) throw new Error('A name cannot be blank.');
-  return name;
-}
-
 /** Checks every change first, then writes them all, so a mistake never saves half. */
 function save(changes) {
   if (!Array.isArray(changes) || !changes.length) throw new Error('Nothing to save.');
   return locked(function () {
     ensureRows();
     SpreadsheetApp.flush();
-    var rowIndex = { bochurim: {}, marks: {}, shiurim: {} };
-    rowsOf(sheet('bochurim'), 1).forEach(function (r, i) { rowIndex.bochurim[text(r[0])] = i + 2; });
+    var rowIndex = { marks: {}, shiurim: {} };
     rowsOf(sheet('marks'), 3).forEach(function (r, i) { rowIndex.marks[text(r[0]) + '|' + r[2]] = i + 2; });
     rowsOf(sheet('shiurim'), 1).forEach(function (r, i) { rowIndex.shiurim[text(r[0])] = i + 2; });
-    var writes = [], people = [];
+    var writes = [];
     function put(key, row, col, value) {
       if (!row) throw new Error('That record no longer exists. Please reload the page.');
       writes.push([key, row, col, value]);
@@ -595,15 +564,7 @@ function save(changes) {
     changes.forEach(function (c) {
       var f = c.fields || {};
       function has(k) { return Object.prototype.hasOwnProperty.call(f, k); }
-      if (c.type === 'add') {
-        people.push(['', needName(f.name), safeText(f.number, 50)]);
-      } else if (c.type === 'bochur') {
-        var b = text(c.id) && rowIndex.bochurim[c.id];
-        if (has('name')) put('bochurim', b, 2, needName(f.name));
-        if (has('number')) put('bochurim', b, 3, safeText(f.number, 50));
-        if (has('active')) put('bochurim', b, 4, f.active === true);
-        if (f.newCode) put('bochurim', b, 5, newCode());
-      } else if (c.type === 'mark') {
+      if (c.type === 'mark') {
         var m = rowIndex.marks[c.id + '|' + whole(c.test, TESTS)];
         if (has('mark')) put('marks', m, 4, needNumber(f.mark, 'A mark', 0, 200));
         if (has('submitted')) put('marks', m, 5, needDate(f.submitted, 'The submission date'));
@@ -615,8 +576,7 @@ function save(changes) {
       } else if (c.type === 'test') {
         var t = whole(c.test, TESTS), rows = rowsOf(sheet('tests'), 1), tr = 0;
         rows.forEach(function (r, i) { if (Number(r[0]) === t && !tr) tr = i + 2; });
-        if (has('name')) put('tests', tr, 2, needName(f.name));
-        if (has('due')) put('tests', tr, 3, needDate(f.due, 'The due date'));
+        put('tests', tr, 3, needDate(f.due, 'The due date'));
       } else if (c.type === 'settings') {
         var at = {};
         rowsOf(sheet('settings'), 1).forEach(function (r, i) { at[text(r[0])] = i + 2; });
@@ -626,7 +586,6 @@ function save(changes) {
       } else throw new Error('Unknown change.');
     });
     writes.forEach(function (w) { sheet(w[0]).getRange(w[1], w[2]).setValue(w[3]); });
-    addRows(sheet('bochurim'), people);
     SpreadsheetApp.flush();
     return recalculate();
   });
@@ -637,9 +596,9 @@ var HELP = [
   'You can enter everything on the website or here. Both use the same information.',
   'White columns are for typing. Grey columns fill in by themselves a few seconds after each change; please do not type in them.',
   '',
-  'Bochurim: type a name in the next empty row. The ID, personal code and all his rows appear by themselves. To remove a bochur, untick Active; his records are kept.',
+  'Bochurim: type a name in the next empty row. His ID and all his rows appear by themselves. To remove a bochur, untick Active; his records are kept.',
   'Tests: set each due date and time. A date typed without a time means the very start of that day (midnight).',
-  'Marks: type the mark as a plain number, such as 85 (not 85%). Include the bonus question. Add the submission date and time.',
+  'Marks: type the mark as a plain number, such as 85 (not 85%). Include the bonus question. Fill in Submitted only if it was handed in late.',
   'Manual adjustment: 3 adds three points, -3 takes three away.',
   'Set late deduction: leave blank for the automatic amount. Type 0 to forgive the lateness, or any number to use instead.',
   'Shiurim: tick each completed Shiur. His credits and his test bonus update by themselves.',
@@ -651,7 +610,7 @@ var HELP = [
   'SHIURIM CREDITS = 0.85 for the first completed Shiur, and 0.2 more for each one after it. All 20 earn 55.',
   '',
   'Do not rename the tabs or move the columns. If a tab is deleted, choose Mivtza Tanya > Set up / repair tabs.',
-  'Keep this Sheet private. It holds every personal code.'
+  'Keep this Sheet private. Anybody who can edit it can change marks.'
 ];
 
 if (typeof module !== 'undefined') module.exports = { compute: compute, shiurCredits: shiurCredits, testCredits: testCredits, lateDeduction: lateDeduction, startingCredits: startingCredits };

@@ -6,9 +6,11 @@ function start(names = ['Mendel', 'Levi']) {
   const g = fake(); g.setup(); assert.equal(g.storePassword('correct horse'), 'Password saved.');
   const token = g.post({ action: 'login', password: 'correct horse' }).token;
   const save = (...changes) => { const r = g.post({ action: 'save', token, changes }); assert.equal(r.error, undefined); return r.data; };
-  if (names.length) save(...names.map(name => ({ type: 'add', fields: { name } })));
+  const add = name => { const sh = g.ss.getSheetByName('Bochurim'); sh.getRange(sh.getLastRow() + 1, 2).setValue(name); g.onEdit({ range: sh.getRange(2, 2) }); };
+  const active = (row, on) => { const sh = g.ss.getSheetByName('Bochurim'); sh.getRange(row, 3).setValue(on); g.onEdit({ range: sh.getRange(row, 3) }); return g.post({ action: 'load', token }).data; };
+  names.forEach((name, i) => g.ss.getSheetByName('Bochurim').getRange(i + 2, 2).setValue(name)); g.refresh();
   const mark = (id, n, fields) => ({ type: 'mark', id, test: n, fields });
-  return { g, token, save, mark };
+  return { g, token, save, mark, add, active };
 }
 
 test('credit tables from the specification', () => {
@@ -79,13 +81,13 @@ test('typing straight into the Sheet works, and sorting it is harmless', () => {
 });
 
 test('removing keeps records, ties share a rank, IDs are never reused', () => {
-  const { g, save, mark } = start(['A', 'B', 'C']);
+  const { g, token, save, mark, add, active } = start(['A', 'B', 'C']);
   let d = save(mark('B001', 1, { mark: 100 }), mark('B002', 1, { mark: 100 }), mark('B003', 1, { mark: 80 }));
   assert.deepEqual(d.bochurim.map(b => b.rank), [1, 1, 3]);
-  d = save({ type: 'bochur', id: 'B001', fields: { active: false } });
+  d = active(2, false);
   assert.deepEqual([d.summary.count, d.bochurim[0].testing, d.bochurim[2].rank], [2, 10, 2]);
-  g.ss.getSheetByName('Bochurim').getRange(4, 1, 1, 9).clearContent();
-  assert.equal(save({ type: 'add', fields: { name: 'New' } }).bochurim.at(-1).id, 'B004');
+  g.ss.getSheetByName('Bochurim').getRange(4, 1, 1, 7).clearContent(); add('New');
+  assert.equal(g.post({ action: 'load', token }).data.bochurim.at(-1).id, 'B004');
 });
 
 test('150 bochurim fit', () => {
@@ -93,30 +95,28 @@ test('150 bochurim fit', () => {
   assert.equal(g.ss.getSheetByName('Marks').getLastRow(), 1501);
 });
 
-test('access: nothing without a password or code, and a code shows one bochur only', () => {
-  const { g, token, save } = start();
-  for (const t of [undefined, '', 'x', (Date.now() + 1e9) + '.abc', '1.' + token.split('.')[1]]) assert.equal(g.post({ action: 'load', token: t }).signedOut, true);
-  assert.equal(g.post({ action: 'profile', code: '' }).ok, false);
+test('access: changing or seeing everything needs the password; anybody can open one page by name', () => {
+  const { g, token, save, active } = start();
+  for (const t of [undefined, '', 'x', (Date.now() + 1e9) + '.abc', '1.' + token.split('.')[1]]) for (const action of ['load', 'save']) assert.equal(g.post({ action, token: t, changes: [] }).signedOut, true);
   assert.ok(Number(token.split('.')[0]) > Date.now() + 5 * 365 * 86400000, 'stays signed in');
-  const c = g.post({ action: 'load', token }).data.bochurim[0].code;
-  assert.match(c, /^[A-Z2-9]{10}$/);
-  const p = g.post({ action: 'profile', code: c.toLowerCase() });
-  assert.equal(p.profile.bochur.name, 'Mendel');
-  assert.ok(!JSON.stringify(p).includes('"code"') && !JSON.stringify(p.profile.board).includes('B00'));
+  assert.deepEqual(g.post({ action: 'names' }).names, [{ id: 'B001', name: 'Mendel' }, { id: 'B002', name: 'Levi' }]);
+  const p = g.post({ action: 'profile', id: 'B001' });
+  assert.equal(p.profile.bochur.name, 'Mendel'); assert.equal(p.profile.board.length, 2);
+  for (const id of ['', undefined, 'B999']) assert.equal(g.post({ action: 'profile', id }).ok, false);
   save({ type: 'settings', fields: { showBoard: false } });
-  assert.equal(g.post({ action: 'profile', code: c }).profile.board, null);
-  save({ type: 'bochur', id: 'B001', fields: { active: false } });
-  assert.equal(g.post({ action: 'profile', code: c }).ok, false);
+  assert.equal(g.post({ action: 'profile', id: 'B001' }).profile.board, null);
+  active(2, false);
+  assert.equal(g.post({ action: 'profile', id: 'B001' }).ok, false); assert.equal(g.post({ action: 'names' }).names.length, 1);
   for (let i = 0; i < 20; i++) g.post({ action: 'login', password: 'nope' });
   assert.match(g.post({ action: 'login', password: 'correct horse' }).error, /Too many/);
   g.storePassword('another password');
   assert.equal(g.post({ action: 'load', token }).signedOut, true);
 });
 
-test('bad input saves nothing at all, and names cannot become formulas', () => {
-  const { g, token, save, mark } = start();
+test('bad input saves nothing at all, and copied names cannot become formulas', () => {
+  const { g, token, mark, add } = start();
   const bad = c => g.post({ action: 'save', token, changes: [mark('B001', 1, { mark: 90 }), c] });
-  for (const c of [mark('B001', 2, { mark: 'abc' }), mark('B001', 2, { mark: 900 }), mark('B001', 11, { mark: 90 }), mark('B999', 1, { mark: 90 }), mark('B001', 2, { submitted: 'soon' }), { type: 'shiur', id: 'B001', shiur: 21, done: true }, { type: 'x' }]) assert.equal(bad(c).ok, false);
+  for (const c of [mark('B001', 2, { mark: 'abc' }), mark('B001', 2, { mark: 900 }), mark('B001', 11, { mark: 90 }), mark('B999', 1, { mark: 90 }), mark('B001', 2, { submitted: 'soon' }), { type: 'shiur', id: 'B001', shiur: 21, done: true }, { type: 'add', fields: { name: 'X' } }]) assert.equal(bad(c).ok, false);
   assert.equal(g.post({ action: 'load', token }).data.bochurim[0].testsDone, 0);
-  assert.equal(save({ type: 'add', fields: { name: '=IMPORTXML("x")' } }).bochurim[2].name, 'IMPORTXML("x")');
+  add('+Zalman'); assert.equal(g.ss.getSheetByName('Leaderboard').getRange(2, 2, 3, 1).getValues().flat().includes('Zalman'), true);
 });
