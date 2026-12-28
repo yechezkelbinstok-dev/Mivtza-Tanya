@@ -13,7 +13,7 @@ This repo is public. Never put names, marks, passwords or personal codes in it.
 1. Open the Google Sheet. Under **File > Settings**, check that the time zone is right.
 2. Choose **Extensions > Apps Script**. Delete what is there, paste in all of [`google/Code.gs`](google/Code.gs), and save.
 3. At the top, pick **setup** and press **Run**. Google asks for permission. Because this is your own private script, it may say the app isn't verified: choose **Advanced**, then **Go to (project name)**.
-4. Go back to the Sheet and reload it. Choose **Tanya Moves > Set admin password**.
+4. Go back to the Sheet and reload it. Choose **Mivtza Tanya > Set admin password**.
 5. In Apps Script, choose **Deploy > New deployment**, type **Web app**. Set **Execute as: Me** and **Who has access: Anyone**. Deploy, and copy the web app URL ending in `/exec`.
 6. Put that URL in `config.js`. After it reaches the `main` branch, the site connects within a couple of minutes.
 

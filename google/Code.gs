@@ -1,5 +1,5 @@
 /**
- * TANYA MOVES - paste this whole file into your Google Sheet:
+ * MIVTZA TANYA - paste this whole file into your Google Sheet:
  * Extensions > Apps Script, replace what is there, save, then run "setup".
  *
  * All credit calculations live in compute(). The Sheet and the website both use it,
@@ -207,7 +207,7 @@ var SETTINGS = [
 ];
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('Tanya Moves')
+  SpreadsheetApp.getUi().createMenu('Mivtza Tanya')
     .addItem('Set admin password', 'setPassword')
     .addItem('Recalculate everything', 'refresh')
     .addItem('Set up / repair tabs', 'setup')
@@ -223,7 +223,7 @@ function book() { return SpreadsheetApp.getActiveSpreadsheet(); }
 
 function sheet(key) {
   var sh = book().getSheetByName(S[key]);
-  if (!sh) throw new Error('The "' + S[key] + '" tab is missing. In the Sheet, choose Tanya Moves > Set up / repair tabs.');
+  if (!sh) throw new Error('The "' + S[key] + '" tab is missing. In the Sheet, choose Mivtza Tanya > Set up / repair tabs.');
   return sh;
 }
 
@@ -514,7 +514,7 @@ function sign(expires, secret) { return hex(Utilities.computeHmacSha256Signature
 
 function login(password) {
   var props = PropertiesService.getScriptProperties(), cache = CacheService.getScriptCache();
-  if (!props.getProperty('hash')) throw new Error('No admin password yet. In the Sheet, choose Tanya Moves > Set admin password.');
+  if (!props.getProperty('hash')) throw new Error('No admin password yet. In the Sheet, choose Mivtza Tanya > Set admin password.');
   var fails = Number(cache.get('fails') || 0);
   if (fails >= 20) throw new Error('Too many wrong passwords. Please wait 10 minutes.');
   if (hashPassword(String(password || ''), props.getProperty('salt')) !== props.getProperty('hash')) {
@@ -539,7 +539,7 @@ function requireAdmin(token) {
 /* The website's connection                                            */
 /* ------------------------------------------------------------------ */
 
-function doGet() { return ContentService.createTextOutput('Tanya Moves is connected. Open the website to use it.'); }
+function doGet() { return ContentService.createTextOutput('Mivtza Tanya is connected. Open the website to use it.'); }
 
 function doPost(e) {
   var out;
@@ -697,7 +697,7 @@ function save(changes) {
 }
 
 var HELP = [
-  'TANYA MOVES - HOW TO USE THIS SHEET',
+  'MIVTZA TANYA - HOW TO USE THIS SHEET',
   'You can enter everything on the website or here. Both use the same information.',
   'White columns are for typing. Grey columns fill in by themselves a few seconds after each change; please do not type in them.',
   '',
@@ -714,7 +714,7 @@ var HELP = [
   'Below 80 earns no credits, but still counts as a completed test. A missed test does not.',
   'SHIURIM CREDITS = 0.85 for the first completed Shiur, and 0.2 more for each one after it. All 20 earn 55.',
   '',
-  'Do not rename the tabs or move the columns. If a tab is deleted, choose Tanya Moves > Set up / repair tabs.',
+  'Do not rename the tabs or move the columns. If a tab is deleted, choose Mivtza Tanya > Set up / repair tabs.',
   'Keep this Sheet private. It holds every personal code.'
 ];
 
