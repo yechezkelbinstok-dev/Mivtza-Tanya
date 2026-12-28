@@ -33,7 +33,7 @@ test('administrator and bochur, start to finish', async () => {
     page.setDefaultTimeout(8000);
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/404/.test(m.text())) errors.push(m.text()); });
     page.on('dialog', d => { errors.push('pop-up: ' + d.message()); d.dismiss(); });
-    const shot = async n => { if (process.env.SHOTS) { await page.evaluate(() => document.fonts.ready); await page.screenshot({ path: `${process.env.SHOTS}/${n}.png`, fullPage: true }); } };
+    const shot = async n => { if (process.env.SHOTS) { await page.evaluate(() => { document.querySelector('#message').textContent = ''; return document.fonts.ready; }); await page.screenshot({ path: `${process.env.SHOTS}/${n}.png`, fullPage: true }); } };
     const said = t => page.waitForFunction(x => document.querySelector('#message').textContent.includes(x), t);
     const go = async h => { await page.click(`#nav a[href="#${h}"]`); await page.waitForSelector(`#nav a[href="#${h}"][aria-current]`); };
     const pressSave = async () => { await page.click('#save'); await page.waitForSelector('#savebar', { state: 'hidden' }); };
