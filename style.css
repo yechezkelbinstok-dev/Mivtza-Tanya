@@ -32,7 +32,7 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { appearance: none; margin: 0; }
 
 /* Top */
-header { background: var(--blue); color: #fff; }
+header { background: var(--blue); color: #fff; position: relative; z-index: 1; }
 header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 0 2rem; flex-wrap: wrap; }
 .logo { color: #fff; text-decoration: none; font-weight: 800; font-size: 1.6rem; line-height: 56px; letter-spacing: -.01em; }
 nav { display: flex; gap: 1.75rem; }
@@ -44,7 +44,7 @@ nav [aria-current] { border-color: #fff; }
 @keyframes go { from { background-position: 200% 0; } to { background-position: 0 0; } }
 
 /* The blue part at the top of the front page and of each bochur's page */
-.band { background: var(--blue); color: #fff; padding: 1rem 0 2rem; }
+.band { background: var(--blue); color: #fff; padding: 1rem 0 2rem; margin-top: -2px; }
 .band a { color: #fff; }
 .masthead { display: grid; grid-template-columns: 1fr minmax(280px, 360px); gap: 1.5rem 3rem; align-items: end; padding-block: .5rem 1rem; }
 .masthead h1 { font-weight: 900; font-size: clamp(4.4rem, 13.5vw, 9rem); line-height: .86; letter-spacing: -.035em; white-space: nowrap; }
