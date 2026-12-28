@@ -21,9 +21,12 @@ const PAGES = { home: ['Home', homePage], leaderboard: ['Leaderboard', leaderboa
 const phone = matchMedia('(max-width: 860px)');
 
 let token = localStorage.getItem('tanya-token');
-let data = null;       // everything, for the administrator
-let names = null;      // the list on the front page
+// What the Sheet said last, kept on this device so every page opens at once: names, each bochur's page, and everything for the administrator.
+let copy = {};
+try { copy = JSON.parse(localStorage.getItem('tanya-copy')) || {}; } catch { /* starts empty */ }
+let data = token && copy.data || null;     // everything, for the administrator
 let mine = null;       // the page of the bochur who was picked
+const asked = new Set();                   // what was already checked with the Sheet on this visit
 let failed = '';       // why the page could not load
 let expired = false;   // signed out by the Sheet, so ask for the password
 let busy = false;
@@ -33,6 +36,7 @@ const open = new Set();                    // rows with their details showing
 let pending = JSON.parse(localStorage.getItem('tanya-unsaved') || '{}'); // unsaved changes, kept on this device
 for (const key in pending) if (/\|(submitted|override|due|points|max)$/.test(key)) delete pending[key]; // from the old late system
 let sending = [];                          // changes on their way to the Sheet, oldest first
+let saves = 0;                             // how many times Save was pressed
 let gently = false;                        // draw without disturbing what is being typed
 
 /* ---------- talking to the Sheet ---------- */
@@ -75,18 +79,41 @@ async function working(job) {
   }
 }
 
-/** Loads what a page needs, then shows it. */
-async function load(job) {
-  failed = '';
-  const result = await working(job);
-  if (typeof result === 'string') failed = result;
-  render();
+function remember(key, value) {
+  if (value) copy[key] = value; else delete copy[key];
+  try { localStorage.setItem('tanya-copy', JSON.stringify(copy)); } catch { /* no room: the next visit just waits */ }
+}
+
+/** Gets the newest from the Sheet, once a visit. Whatever is already showing stays, and changes quietly. */
+async function fetchLatest(key, get) {
+  if (asked.has(key)) return;
+  asked.add(key);
+  const before = saves, showing = !!copy[key];
+  if (!showing) $('#progress').hidden = false;
+  try {
+    const value = await get();
+    // An answer from before the last save would bring back old marks.
+    if (key !== 'data' || token && before === saves) {
+      remember(key, value);
+      if (key === 'data') data = value;
+    }
+  } catch (e) {
+    asked.delete(key);
+    if (e.signedOut && token) return signedOut();
+    if (showing) return say(e.message); // the copy stays up, and the next page tries again
+    failed = e.message;
+  } finally {
+    if (!sending.length) $('#progress').hidden = true;
+  }
+  if (showing) redraw(); else render();
 }
 
 function signedOut() { forget(); expired = true; render(); say('Please sign in again.'); }
 
 function forget() {
   token = data = null;
+  asked.delete('data');
+  remember('data', null);
   localStorage.removeItem('tanya-token');
 }
 
@@ -129,6 +156,7 @@ $('#save').onclick = () => {
   const wrong = main.querySelector('.wrong');
   if (wrong) return wrong.reportValidity();
   sending.push(pending);
+  saves++;
   pending = {};
   redraw();
   if (sending.length === 1) send();
@@ -140,6 +168,7 @@ async function send() {
     while (sending.length) {
       data = (await api('save', { token, changes: changesFrom(sending[0]) })).data;
       sending.shift();
+      remember('data', data);
       redraw();
     }
     say('Saved');
@@ -223,32 +252,37 @@ function render() {
     $('#nav').innerHTML = Object.entries(PAGES).map(([k, [label]]) => `<a href="#${k}" ${k === (name === 'bochur' ? 'leaderboard' : name) ? 'aria-current="page"' : ''}>${icon(k)}${label}</a>`).join('');
     if (name === 'bochur') bochurPage(data.bochurim.find(b => b.id === id));
     else PAGES[name][1](id);
-    main.querySelector('.chips [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    if (!gently) main.querySelector('.chips [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    fetchLatest('data', () => everything(false));
   } else if (token) {
-    if (failed) wait(failed, loadData); else { wait(); if (!busy) loadData(); }
+    if (failed) wait(failed); else { wait(); fetchLatest('data', () => everything(true)); }
   } else if (expired || page === 'admin' || PAGES[page] && page !== 'home') signInPage();
   else if (page === 'bochur') {
-    if (mine?.bochur.id === id) bochurPage(mine.bochur);
-    else if (failed) wait(failed, () => load(() => openMine(id)));
-    else { wait(); if (!busy) load(() => openMine(id)); }
-  } else if (names) frontPage();
-  else if (failed) wait(failed, () => load(loadNames));
-  else { wait(); if (!busy) load(loadNames); }
+    mine = copy['bochur ' + id];
+    if (mine) bochurPage(mine.bochur); else wait(failed);
+    if (!failed) fetchLatest('bochur ' + id, async () => (await api('profile', { id })).profile);
+  } else {
+    if (copy.names) frontPage(copy.names); else wait(failed);
+    if (!failed) fetchLatest('names', async () => (await api('names')).names);
+  }
   keep();
 }
 
-const loadData = () => load(async () => { data = (await api('load', { token })).data; });
-const loadNames = async () => { names = (await api('names')).names; };
-const openMine = async id => { mine = null; mine = (await api('profile', { id })).profile; };
+/** Quick means the script's own copy, which is then checked against the Sheet in the background. */
+async function everything(quick) {
+  const answer = await api('load', { token, quick });
+  if (answer.fromCopy) asked.delete('data');
+  return answer.data;
+}
 
-function wait(problem, again) {
-  show(`<div class="wait"><span lang="he" dir="rtl">מבצע תניא</span><p>${problem ? esc(problem) : 'Loading…'}</p>${again ? '<button class="primary">Try again</button>' : ''}</div>`);
-  if (again) main.querySelector('button').onclick = () => { failed = ''; again(); };
+function wait(problem) {
+  show(`<div class="wait"><span lang="he" dir="rtl">מבצע תניא</span><p>${problem ? esc(problem) : 'Loading…'}</p>${problem ? '<button class="primary" id="again">Try again</button>' : ''}</div>`);
+  if (problem) $('#again').onclick = () => { failed = ''; render(); };
 }
 
 /* ---------- front page and signing in ---------- */
 
-function frontPage() {
+function frontPage(names) {
   $('#top').hidden = true;
   const name = n => { const at = n.lastIndexOf(' ') + 1; return `${esc(n.slice(0, at))}<b>${esc(n.slice(at))}</b>`; };
   show(`<div class="cover title"><h1 lang="he" dir="rtl">מבצע תניא</h1><p>Mivtza Tanya</p></div>
@@ -272,7 +306,7 @@ function signInPage() {
     if (typeof result === 'string') return say(result);
     expired = false;
     if (location.hash === '#admin') history.replaceState(null, '', '#home');
-    loadData();
+    render();
   };
 }
 
@@ -450,4 +484,8 @@ function settingsPage() {
 
 /* ---------- start ---------- */
 
-render();
+try { render(); } catch { // the copy on this device is no good, so start without it
+  copy = {}; data = null; asked.clear();
+  localStorage.removeItem('tanya-copy');
+  render();
+}

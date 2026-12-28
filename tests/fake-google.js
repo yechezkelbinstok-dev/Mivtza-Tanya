@@ -1,5 +1,5 @@
 // A small stand-in for the Google services the script uses, so it can run outside Google.
-const fs = require('fs'), crypto = require('crypto'), path = require('path');
+const fs = require('fs'), crypto = require('crypto'), path = require('path'), zlib = require('zlib');
 module.exports = function () {
   const isObj = v => v instanceof Date;
   const trips = []; // every time the script has to wait for the Sheet, and every write
@@ -41,15 +41,17 @@ module.exports = function () {
   const ss = { getSheets: () => sheets, getSheetByName: n => sheets.find(s => s.name === n) || null, insertSheet: n => { const s = new Sheet(n); sheets.push(s); return s; } };
   const builder = { requireValueInList() { return this; }, setAllowInvalid() { return this; }, build() { return {}; } };
   const props = {}, cache = {};
+  const blob = (raw, type) => ({ raw, type, getBytes: () => [...raw].map(b => b > 127 ? b - 256 : b), getDataAsString: () => raw.toString() });
   const g = {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {}, newDataValidation: () => builder },
     LockService: { getDocumentLock: () => ({ tryLock: () => true, releaseLock() {} }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperties: o => Object.assign(props, o) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, deleteProperty: k => { delete props[k]; }, setProperty: (k, v) => { if (Buffer.byteLength(v) > 9216) throw new Error('Argument too large'); props[k] = v; }, setProperties: o => Object.assign(props, o) }) },
     CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; } }) },
-    Utilities: { getUuid: () => crypto.randomUUID(), computeHmacSha256Signature: (v, k) => [...crypto.createHmac('sha256', k).update(v).digest()].map(b => b > 127 ? b - 256 : b) },
+    Utilities: { newBlob: (d, type) => blob(Buffer.from(d), type), gzip: b => blob(zlib.gzipSync(b.raw), 'application/x-gzip'), ungzip: b => { if (b.type !== 'application/x-gzip') throw new Error('Wrong type'); return blob(zlib.gunzipSync(b.raw)); },
+      base64Encode: b => Buffer.from(b).toString('base64'), base64Decode: s => [...Buffer.from(s, 'base64')].map(b => b > 127 ? b - 256 : b), getUuid: () => crypto.randomUUID(), computeHmacSha256Signature: (v, k) => [...crypto.createHmac('sha256', k).update(v).digest()].map(b => b > 127 ? b - 256 : b) },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ text: t, setMimeType() { return this; } }) }
   };
   const src = fs.readFileSync(path.join(__dirname, '../google/Code.gs'), 'utf8');
   const script = new Function(...Object.keys(g), 'module', src + ';return {setup,refresh,onEdit,storePassword,doPost,compute,shiurCredits,testCredits};')(...Object.values(g));
-  return { ...script, ss, cache, trips, post: body => JSON.parse(script.doPost({ postData: { contents: JSON.stringify(body) } }).text) };
+  return { ...script, ss, cache, trips, props, post: body => JSON.parse(script.doPost({ postData: { contents: JSON.stringify(body) } }).text) };
 };

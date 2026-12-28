@@ -54,7 +54,26 @@ test('saving is quick: each tab is read once, before anything is written, and on
   assert.equal(reads, 6); assert.equal(g.trips.lastIndexOf('read'), 5); assert.ok(writes <= 16, writes + ' writes');
   g.trips.length = 0; save(mark('B007', 1, { mark: 85 }));
   assert.equal(g.trips.length, 6);
-  g.trips.length = 0; g.post({ action: 'names' }); assert.equal(g.trips.length, 1);
+});
+
+test('the website opens from a copy, without touching the Sheet, and the copy is always up to date', () => {
+  const { g, token, save, mark, add } = start(Array.from({ length: 28 }, (_, i) => 'Bochur מנחם ' + i));
+  const quietly = body => { g.trips.length = 0; const r = g.post(body); assert.equal(g.trips.length, 0, body.action + ' opened the Sheet'); return r; };
+  const same = () => assert.deepEqual(quietly({ action: 'load', token, quick: true }).data, g.post({ action: 'load', token }).data);
+  save(...Array.from({ length: 280 }, (_, i) => mark('B' + String(i % 28 + 1).padStart(3, '0'), i % 10 + 1, { mark: 60 + i % 41, manual: i % 7 / 4, note: i % 9 ? '' : 'Very good ' + i })));
+  assert.ok(g.props.copy, 'a full year fits'); same();
+  assert.equal(quietly({ action: 'names' }).names.length, 28);
+  assert.equal(quietly({ action: 'profile', id: 'B001' }).profile.board.length, 28);
+  save(mark('B001', 1, { mark: 85, manual: '', note: '' })); same(); assert.equal(quietly({ action: 'profile', id: 'B001' }).profile.bochur.tests[0].mark, 85);
+  const ms = g.ss.getSheetByName('Marks'); ms.getRange(2, 4).setValue(91); g.onEdit({ range: ms.getRange(2, 4) }); same();
+  add('New'); assert.equal(quietly({ action: 'names' }).names.length, 29);
+  // No copy, or a damaged one: the Sheet is read, and a new copy kept.
+  for (const bad of [undefined, 'nonsense']) { if (bad) g.props.copy = bad; else delete g.props.copy; assert.equal(g.post({ action: 'names' }).names.length, 29); same(); }
+  // Too much to keep still works.
+  save(...Array.from({ length: 280 }, (_, i) => mark('B' + String(i % 28 + 1).padStart(3, '0'), i % 10 + 1, { note: require('crypto').randomBytes(90).toString('hex') })));
+  assert.equal(g.props.copy, undefined); assert.equal(g.post({ action: 'names' }).names.length, 29);
+  // Without the password the copy gives nothing more than a page anybody can open.
+  assert.equal(g.post({ action: 'load', quick: true }).signedOut, true);
 });
 
 test('extra columns, such as the old late ones, are left alone', () => {

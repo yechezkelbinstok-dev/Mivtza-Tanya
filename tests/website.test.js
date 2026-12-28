@@ -11,14 +11,14 @@ test('administrator and bochur, start to finish', async () => {
   ['Sample Mendel Alef', 'Sample Levi Beis', '<b>Sample</b> Zalman Gimmel', 'Sample Yossi Daled', 'Menachem Mendel HaLevi Sampleberg', ...Array.from({ length: 23 }, (_, i) => `Sample Bochur ${String.fromCharCode(69 + i % 22)}${'abc'[i % 3]}mple`)]
     .forEach((n, i) => g.ss.getSheetByName('Bochurim').getRange(i + 2, 2).setValue(n));
   g.refresh();
-  let expire = false, slow = 0, broken = false;
+  let expire = false, slow = 0, slowLoad = 0, broken = false, offline = false;
   const server = http.createServer((q, r) => {
     if (q.method === 'POST') {
       let s = ''; q.on('data', d => { s += d; }); q.on('end', () => {
         const body = JSON.parse(s);
         if (expire && body.action === 'save') { expire = false; body.token = 'old'; }
-        if (broken && body.action === 'save') return r.destroy();
-        r.setHeader('content-type', 'application/json'); setTimeout(() => r.end(JSON.stringify(g.post(body))), body.action === 'save' ? slow : 0);
+        if (offline || broken && body.action === 'save') return r.destroy();
+        r.setHeader('content-type', 'application/json'); setTimeout(() => r.end(JSON.stringify(g.post(body))), body.action === 'save' ? slow : body.quick ? 0 : slowLoad);
       }); return;
     }
     const f = q.url === '/' ? '/index.html' : q.url.split('?')[0];
@@ -32,7 +32,7 @@ test('administrator and bochur, start to finish', async () => {
     const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 2 });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/404|ERR_EMPTY_RESPONSE/.test(m.text())) errors.push(m.text()); });
+    const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/404|ERR_EMPTY_RESPONSE|ERR_ABORTED/.test(m.text())) errors.push(m.text()); });
     page.on('dialog', d => { errors.push('pop-up: ' + d.message()); d.dismiss(); });
     const shot = async n => { if (process.env.SHOTS) { await page.evaluate(() => { document.querySelector('#message').textContent = ''; return document.fonts.ready; }); await page.screenshot({ path: `${process.env.SHOTS}/${n}.png`, fullPage: true }); } };
     const said = t => page.waitForFunction(x => document.querySelector('#message').textContent.includes(x), t);
@@ -114,10 +114,29 @@ test('administrator and bochur, start to finish', async () => {
     await page.click('label:has([data-key="shiur|B002|4"])'); await pressSave();
     assert.equal(await page.isChecked('[data-key="shiur|B002|4"]'), true);
 
+    // Pages open at once from this device's copy, however slow Google is, and then change quietly.
+    const at = async (path, selector, most = 900) => { const t = Date.now(); await page.goto('about:blank'); await page.goto(url + path); await page.waitForSelector(selector); assert.ok(Date.now() - t < most, `${path} took ${Date.now() - t}ms`); };
+    slowLoad = 1500;
+    const sheetMark = (row, v) => { const ms = g.ss.getSheetByName('Marks'); ms.getRange(row, 4).setValue(v); g.onEdit({ range: ms.getRange(row, 4) }); };
+    await at('#home', '.stats'); await at('#marks/1', f('B010', 1, 'mark'));
+    sheetMark(2, 88); // B001, Test 1, typed in the Sheet
+    await page.reload(); await page.waitForSelector(f('B010', 1, 'mark')); assert.match(await line('B001', 1), /^78 /);
+    await page.locator(f('B010', 1, 'mark')).scrollIntoViewIfNeeded(); await page.fill(f('B010', 1, 'mark'), '7'); const y = await page.evaluate(() => scrollY);
+    await page.waitForFunction(k => document.querySelector(k).closest('.row').querySelector('.who p').textContent.startsWith('88 '), f('B001', 1, 'mark'));
+    assert.equal(await page.inputValue(f('B010', 1, 'mark')), '7'); assert.equal(await page.evaluate(() => scrollY), y, 'the page jumped');
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.key), 'mark|B010|1|mark'); await page.click('#discard');
+    sheetMark(2, 78);
+    // An answer from before a save never brings the old mark back.
+    await page.reload(); await page.waitForSelector(f('B001', 1, 'mark')); await page.fill(f('B001', 1, 'mark'), '79'); await pressSave();
+    await page.waitForTimeout(1700); assert.equal(await page.inputValue(f('B001', 1, 'mark')), '79'); await page.fill(f('B001', 1, 'mark'), '78'); await pressSave();
+    // No internet: the copy still shows. A damaged copy is thrown away.
+    offline = true; await at('#home', '.stats'); await said('Could not reach'); await go('marks'); offline = false; slowLoad = 0;
+    await page.evaluate(() => localStorage.setItem('tanya-copy', '{"data":{"x":1}}')); await page.reload(); await page.waitForSelector('.mark input');
+
     // A new tab is already signed in, until signing out.
     const inNewTab = async selector => { const tab = await context.newPage(); await tab.goto(url); await tab.waitForSelector(selector, { timeout: 8000 }); await tab.close(); };
     await inNewTab('#nav:visible');
-    await go('settings'); await page.click('#signout'); await page.waitForSelector('.names a');
+    await go('settings'); await page.click('#signout'); await page.waitForSelector('.names a'); assert.equal(await page.evaluate(() => 'data' in JSON.parse(localStorage.getItem('tanya-copy'))), false);
     await inNewTab('.names a'); await fits('front'); await shot('phone-front');
     await page.click('.names a:has-text("Alef")'); await page.waitForSelector('h1:text("Sample Mendel Alef")');
     assert.equal(await page.locator('#nav:visible, main input, a:has-text("Edit marks")').count(), 0);
@@ -125,6 +144,7 @@ test('administrator and bochur, start to finish', async () => {
     await page.reload(); await page.waitForSelector('h1:text("Sample Mendel Alef")');
     await page.emulateMedia({ colorScheme: 'dark' }); await shot('phone-bochur-dark');
     await page.goBack(); await page.waitForSelector('.names a');
+    slowLoad = 1500; await at('', '.names a'); await at('#bochur/B001', 'h1:text("Sample Mendel Alef")'); await page.click('text=All names'); await page.waitForSelector('.names a', { timeout: 300 }); slowLoad = 0;
     await page.setViewportSize({ width: 1200, height: 900 }); await page.click('.names a:has-text("Alef")'); await page.waitForSelector('.cover'); await shot('bochur-dark');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); server.close(); }

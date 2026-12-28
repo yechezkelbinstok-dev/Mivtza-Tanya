@@ -309,6 +309,7 @@ function readAll(tabs) {
   tabs.marks.each(function (r) {
     var id = text(r('ID'));
     if (!id) return;
+    if (!text(r('Original mark')) && !text(r('Manual adjustment (+/-)')) && !text(r('Note (shows on his page)'))) return;
     var rec = { problems: [], note: text(r('Note (shows on his page)')) };
     var mark = number(r('Original mark')), manual = number(r('Manual adjustment (+/-)'));
     if (mark === undefined || mark < 0) rec.problems.push('the mark is not a valid number, so it was not counted'); else rec.mark = mark;
@@ -370,7 +371,34 @@ function finish(tabs) {
   var data = readAll(tabs), result = compute(data);
   writeResults(tabs, result);
   Object.keys(tabs).forEach(function (key) { tabs[key].store(); });
+  keepCopy(data);
   return adminView(data, result);
+}
+
+/**
+ * Opening the Sheet takes Google a few seconds, so the script keeps a copy of what is in it for the website.
+ * Every save and every edit in the Sheet renews the copy.
+ */
+function keepCopy(data) {
+  var props = PropertiesService.getScriptProperties();
+  try {
+    props.setProperty('copy', Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(data))).getBytes()));
+  } catch (e) {
+    props.deleteProperty('copy'); // Too big to keep: the website reads the Sheet instead.
+  }
+}
+
+function readCopy() {
+  try {
+    var zip = PropertiesService.getScriptProperties().getProperty('copy');
+    return JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(zip), 'application/x-gzip')).getDataAsString());
+  } catch (e) {
+    return readSheet();
+  }
+}
+
+function readSheet() {
+  return locked(function () { var data = readAll(openBook()); keepCopy(data); return data; });
 }
 
 function refresh() {
@@ -445,7 +473,7 @@ function doPost(e) {
     else if (req.action === 'profile') out = { profile: profile(req.id) };
     else {
       requireAdmin(req.token);
-      if (req.action === 'load') out = { data: load() };
+      if (req.action === 'load') out = { data: load(req.quick), fromCopy: !!req.quick };
       else if (req.action === 'save') out = { data: save(req.changes) };
       else throw new Error('Unknown request.');
     }
@@ -456,8 +484,8 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function load() {
-  var data = readAll(openBook());
+function load(quick) {
+  var data = quick ? readCopy() : readSheet();
   return adminView(data, compute(data));
 }
 
@@ -467,11 +495,11 @@ function adminView(data, result) {
 
 /** Open to everybody: the names to choose from, and one bochur's own page. */
 function names() {
-  return peopleIn(openTab('bochurim')).filter(function (b) { return b.active; }).map(function (b) { return { id: b.id, name: b.name }; });
+  return readCopy().bochurim.filter(function (b) { return b.active; }).map(function (b) { return { id: b.id, name: b.name }; });
 }
 
 function profile(id) {
-  var data = readAll(openBook()), result = compute(data);
+  var data = readCopy(), result = compute(data);
   var mine = result.bochurim.filter(function (b) { return b.id === id && b.active; })[0];
   if (!mine) throw new Error('That name was not found.');
   delete mine.warnings;
