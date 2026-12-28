@@ -5,6 +5,9 @@
  * All credit calculations live in compute(). The Sheet and the website both use it,
  * so they always show the same numbers. No spreadsheet formulas are used, so
  * nothing breaks when a row is edited, sorted or added.
+ *
+ * The next line limits the script to this one Sheet.
+ * @OnlyCurrentDoc
  */
 
 var TESTS = 10;
