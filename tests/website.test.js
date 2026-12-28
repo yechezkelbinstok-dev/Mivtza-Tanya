@@ -11,13 +11,14 @@ test('administrator and bochur, start to finish', async () => {
   ['Sample Mendel Alef', 'Sample Levi Beis', '<b>Sample</b> Zalman Gimmel', 'Sample Yossi Daled', 'Menachem Mendel HaLevi Sampleberg', ...Array.from({ length: 23 }, (_, i) => `Sample Bochur ${String.fromCharCode(69 + i % 22)}${'abc'[i % 3]}mple`)]
     .forEach((n, i) => g.ss.getSheetByName('Bochurim').getRange(i + 2, 2).setValue(n));
   g.refresh();
-  let expire = false;
+  let expire = false, slow = 0, broken = false;
   const server = http.createServer((q, r) => {
     if (q.method === 'POST') {
       let s = ''; q.on('data', d => { s += d; }); q.on('end', () => {
         const body = JSON.parse(s);
         if (expire && body.action === 'save') { expire = false; body.token = 'old'; }
-        r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(g.post(body)));
+        if (broken && body.action === 'save') return r.destroy();
+        r.setHeader('content-type', 'application/json'); setTimeout(() => r.end(JSON.stringify(g.post(body))), body.action === 'save' ? slow : 0);
       }); return;
     }
     const f = q.url === '/' ? '/index.html' : q.url.split('?')[0];
@@ -31,12 +32,12 @@ test('administrator and bochur, start to finish', async () => {
     const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 2 });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/404/.test(m.text())) errors.push(m.text()); });
+    const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/404|ERR_EMPTY_RESPONSE/.test(m.text())) errors.push(m.text()); });
     page.on('dialog', d => { errors.push('pop-up: ' + d.message()); d.dismiss(); });
     const shot = async n => { if (process.env.SHOTS) { await page.evaluate(() => { document.querySelector('#message').textContent = ''; return document.fonts.ready; }); await page.screenshot({ path: `${process.env.SHOTS}/${n}.png`, fullPage: true }); } };
     const said = t => page.waitForFunction(x => document.querySelector('#message').textContent.includes(x), t);
     const go = async h => { await page.click(`#nav a[href="#${h}"]`); await page.waitForSelector(`#nav a[href="#${h}"][aria-current]`); };
-    const pressSave = async () => { await page.click('#save'); await page.waitForSelector('#savebar', { state: 'hidden' }); };
+    const pressSave = async () => { await page.click('#save'); await said('Saved'); assert.equal(await page.isVisible('#savebar'), false); };
     const f = (id, n, name) => `[data-key="mark|${id}|${n}|${name}"]`;
     const line = (id, n) => page.innerText(`.row:has(${f(id, n, 'mark')}) .who p`);
     const more = (id, n) => page.click(`.row:has(${f(id, n, 'mark')}) [data-more]`);
@@ -49,32 +50,45 @@ test('administrator and bochur, start to finish', async () => {
     await page.fill('[name=password]', 'correct horse'); await page.click('#signin button');
     await page.waitForSelector('text=Average per bochur');
 
-    await go('settings');
-    await page.fill('[data-key="test||1|due"]', '2026-11-10T21:00'); await pressSave();
     await go('marks');
     await page.fill(f('B001', 1, 'mark'), '78'); await page.press(f('B001', 1, 'mark'), 'Enter');
     assert.equal(await page.evaluate(() => document.activeElement.dataset.key), 'mark|B002|1|mark');
-    assert.equal(await page.isVisible(f('B001', 1, 'submitted')), false);
-    await more('B001', 1); assert.equal(await page.isVisible(f('B001', 1, 'override')), false);
-    await page.fill(f('B001', 1, 'submitted'), '2026-11-11T20:00'); assert.equal(await page.isVisible(f('B001', 1, 'override')), true);
+    assert.equal(await page.isVisible(f('B001', 1, 'manual')), false);
+    await more('B001', 1); await page.fill(f('B001', 1, 'manual'), '-5');
     await page.fill(f('B002', 1, 'mark'), '100');
-    await more('B002', 1); await page.fill(f('B002', 1, 'submitted'), '2026-11-12T20:00'); await page.fill(f('B002', 1, 'override'), '0');
     // Moving around, or reloading, never loses what was typed.
     await go('home'); await go('marks'); await page.reload(); await page.waitForSelector(f('B001', 1, 'mark'));
-    assert.equal(await page.inputValue(f('B001', 1, 'mark')), '78'); assert.equal(await page.innerText('#savecount'), '5 changes');
-    // Nor does the password running out.
+    assert.equal(await page.inputValue(f('B001', 1, 'mark')), '78'); assert.equal(await page.innerText('#savecount'), '3 changes');
+    // Nor does the password running out, or the internet.
+    broken = true; await page.click('#save'); await said('Not saved'); assert.equal(await page.innerText('#savecount'), '3 changes'); broken = false;
     expire = true; await page.click('#save'); await page.waitForSelector('#signin');
     await page.fill('[name=password]', 'correct horse'); await page.click('#signin button'); await page.waitForSelector(f('B001', 1, 'mark'));
     await pressSave();
-    assert.match(await line('B001', 1), /78 − 5 late = 73\. Below 80, 0 credits/);
+    assert.match(await line('B001', 1), /78 − 5 adjustment = 73\. Below 80, 0 credits/);
     assert.equal(await line('B002', 1), '10 credits');
+
+    // Saving never holds anything up: keep typing, save again, move around.
+    slow = 700;
+    await page.fill(f('B023', 1, 'mark'), '81'); await page.click('#save');
+    assert.equal(await page.isVisible('#savebar'), false); assert.equal(await page.innerText('#message'), 'Saving…');
+    await page.click(f('B024', 1, 'mark')); await page.keyboard.type('9');
+    await page.waitForFunction(k => document.querySelector(k).closest('.row').querySelector('.who p').textContent === '7 credits', f('B023', 1, 'mark'));
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.key), 'mark|B024|1|mark');
+    await page.keyboard.type('5'); assert.equal(await page.inputValue(f('B024', 1, 'mark')), '95');
+    await page.click('#save'); await page.fill(f('B025', 1, 'mark'), '82'); await page.click('#save'); await page.fill(f('B023', 1, 'mark'), '');
+    await go('home'); assert.equal(await page.innerText('#savecount'), '1 change'); await go('marks');
+    assert.equal(await page.inputValue(f('B025', 1, 'mark')), '82');
+    await said('Saved'); assert.equal(await line('B024', 1), '8.5 credits'); assert.equal(await line('B025', 1), '7 credits'); assert.equal(await line('B023', 1), '7 credits');
+    assert.equal(await page.inputValue(f('B023', 1, 'mark')), ''); assert.equal(await page.innerText('#savecount'), '1 change');
+    await page.fill(f('B024', 1, 'mark'), ''); await page.fill(f('B025', 1, 'mark'), ''); await pressSave(); assert.equal(await line('B023', 1), 'No mark yet');
+    slow = 0;
 
     await go('shiurim');
     await page.click('[data-all="1"]'); await page.check('[data-key="shiur|B001|2"]'); await page.check('[data-key="shiur|B001|3"]'); await pressSave(); await shot('shiurim');
     await page.click('.grid a:text("Sample Mendel Alef")'); await page.click('text=Edit marks');
     for (const [n, m] of [[2, 92], [3, 60], [4, 97]]) await page.fill(f('B001', n, 'mark'), String(m));
     await pressSave();
-    assert.match(await line('B001', 1), /78 − 5 late \+ 10 Shiurim = 83\. 7 credits/);
+    assert.match(await line('B001', 1), /78 − 5 adjustment \+ 10 Shiurim = 83\. 7 credits/);
     assert.match(await line('B001', 4), /8\.5 \+ 3 for earlier tests = 11\.5 credits/);
     await go('marks'); await page.click('[data-go="marks/1"]');
     for (let i = 3; i <= 22; i++) await page.fill(f('B' + String(i).padStart(3, '0'), 1, 'mark'), String([108.33, 91.67, 87.5, 54.17, 100, 83][i % 6]));
@@ -88,9 +102,10 @@ test('administrator and bochur, start to finish', async () => {
     await shot('leaderboard');
     await page.click('[data-sort=shiurCredits]'); assert.equal(await page.getAttribute('[data-sort=shiurCredits]', 'aria-pressed'), 'true'); await page.click('[data-sort=combined]');
     await go('home'); await shot('home');
-    await go('settings'); await page.fill('[data-key="settings|||max"]', '15'); await pressSave();
-    assert.equal(await page.inputValue('[data-key="settings|||max"]'), '15'); await shot('settings');
-    await page.fill('[data-key="settings|||max"]', '10'); await page.click('#discard'); assert.equal(await page.inputValue('[data-key="settings|||max"]'), '15');
+    await go('settings'); const board = '[data-key="settings|||showBoard"]';
+    await page.uncheck(board); await page.click('#discard'); assert.equal(await page.isChecked(board), true);
+    await page.uncheck(board); await pressSave(); assert.equal(await page.isChecked(board), false); await page.check(board); await pressSave(); await shot('settings');
+    assert.doesNotMatch(await page.innerText('body'), /late|due/i);
 
     const fits = async h => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, h + ' is too wide on a phone');
     await page.setViewportSize({ width: 390, height: 800 });

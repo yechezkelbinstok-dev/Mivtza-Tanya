@@ -5,7 +5,6 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const num = n => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const signed = n => (n < 0 ? '− ' : '+ ') + num(Math.abs(n));
 const credits = n => `${num(n)} ${n === 1 ? 'credit' : 'credits'}`;
-const when = s => s ? new Date(s).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 const ICONS = {
   home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -32,6 +31,9 @@ let sort = 'combined';
 let markView = null, shiurView = null;
 const open = new Set();                    // rows with their details showing
 let pending = JSON.parse(localStorage.getItem('tanya-unsaved') || '{}'); // unsaved changes, kept on this device
+for (const key in pending) if (/\|(submitted|override|due|points|max)$/.test(key)) delete pending[key]; // from the old late system
+let sending = [];                          // changes on their way to the Sheet, oldest first
+let gently = false;                        // draw without disturbing what is being typed
 
 /* ---------- talking to the Sheet ---------- */
 
@@ -49,10 +51,10 @@ async function api(action, body) {
 }
 
 let messageTimer;
-function say(text) {
+function say(text, stay) {
   clearTimeout(messageTimer);
   $('#message').textContent = text;
-  messageTimer = setTimeout(() => { $('#message').textContent = ''; }, text.length > 30 ? 7000 : 2500);
+  if (!stay) messageTimer = setTimeout(() => { $('#message').textContent = ''; }, text.length > 30 ? 7000 : 2500);
 }
 
 /** Runs one job at a time, with the bar at the top moving. Returns whether it worked. */
@@ -63,7 +65,7 @@ async function working(job) {
   $('#progress').hidden = false;
   $('#save').disabled = $('#discard').disabled = true;
   try { await job(); return true; } catch (e) {
-    if (e.signedOut && token) { forget(); expired = true; render(); say('Please sign in again.'); }
+    if (e.signedOut && token) signedOut();
     else return e.message;
   } finally {
     busy = false;
@@ -81,6 +83,8 @@ async function load(job) {
   render();
 }
 
+function signedOut() { forget(); expired = true; render(); say('Please sign in again.'); }
+
 function forget() {
   token = data = null;
   localStorage.removeItem('tanya-token');
@@ -89,7 +93,9 @@ function forget() {
 /* ---------- unsaved changes ---------- */
 
 function keep() {
-  if (Object.keys(pending).length) localStorage.setItem('tanya-unsaved', JSON.stringify(pending));
+  // Changes stay on this device until the Sheet has them.
+  const unsaved = Object.assign({}, ...sending, pending);
+  if (Object.keys(unsaved).length) localStorage.setItem('tanya-unsaved', JSON.stringify(unsaved));
   else localStorage.removeItem('tanya-unsaved');
   const n = data ? Object.keys(pending).length : 0;
   $('#savebar').hidden = !n;
@@ -118,32 +124,51 @@ function changesFrom(p) {
   return Object.values(groups);
 }
 
-$('#save').onclick = async () => {
+/** Saves in the background, so there is never a wait before typing the next thing. */
+$('#save').onclick = () => {
   const wrong = main.querySelector('.wrong');
   if (wrong) return wrong.reportValidity();
-  const result = await working(async () => {
-    data = (await api('save', { token, changes: changesFrom(pending) })).data;
-    pending = {};
-    render();
-    say('Saved');
-  });
-  if (typeof result === 'string') say(result);
+  sending.push(pending);
+  pending = {};
+  redraw();
+  if (sending.length === 1) send();
 };
+async function send() {
+  $('#progress').hidden = false;
+  say('Saving…', true);
+  try {
+    while (sending.length) {
+      data = (await api('save', { token, changes: changesFrom(sending[0]) })).data;
+      sending.shift();
+      redraw();
+    }
+    say('Saved');
+  } catch (e) {
+    pending = Object.assign({}, ...sending, pending);
+    sending = [];
+    if (e.signedOut) signedOut();
+    else { redraw(); say('Not saved. ' + e.message); }
+  }
+  $('#progress').hidden = true;
+}
 $('#discard').onclick = () => { pending = {}; render(); };
 
-/** What a field should show: the unsaved change if there is one, or what is in the Sheet. */
+/** What the Sheet has, or will have once the changes on their way arrive. */
+const saved = (key, value) => Object.assign({ [key]: value }, ...sending)[key];
+/** What a field should show: the unsaved change if there is one, or what is saved. */
 function current(key, value) {
   if (String(pending[key]) === String(value)) delete pending[key];
   return key in pending ? pending[key] : value;
 }
 function field(key, value, attrs = '') {
-  value = String(value ?? '');
-  const now = current(key, value);
+  value = String(saved(key, value) ?? '');
+  const now = String(current(key, value));
   return `<input data-key="${esc(key)}" data-was="${esc(value)}" value="${esc(now)}" ${now === value ? '' : 'class="changed"'} ${attrs}>`;
 }
 function tick(key, on, label) {
-  const now = current(key, !!on);
-  return `<input type="checkbox" data-key="${esc(key)}" data-was="${!!on}" ${now ? 'checked' : ''} ${now === !!on ? '' : 'class="changed"'} ${label ? `aria-label="${esc(label)}"` : ''}>`;
+  on = !!saved(key, on);
+  const now = current(key, on);
+  return `<input type="checkbox" data-key="${esc(key)}" data-was="${on}" ${now ? 'checked' : ''} ${now === on ? '' : 'class="changed"'} ${label ? `aria-label="${esc(label)}"` : ''}>`;
 }
 main.addEventListener('input', e => { if (e.target.dataset.key) track(e.target); });
 
@@ -153,6 +178,34 @@ const lastName = b => b.name.split(' ').at(-1);
 const byName = (a, b) => lastName(a).localeCompare(lastName(b)) || a.name.localeCompare(b.name);
 const active = () => data.bochurim.filter(b => b.active).sort(byName);
 const link = b => `<a href="#bochur/${esc(b.id)}">${esc(b.name)}</a>`;
+
+/** Puts a page on the screen. After saving, only what is different changes, so typing is never disturbed. */
+function show(html) {
+  if (!gently) { main.innerHTML = html; return; }
+  const next = document.createElement('main');
+  next.innerHTML = html;
+  update(main, next);
+}
+function redraw() {
+  gently = true;
+  try { render(); } finally { gently = false; }
+}
+function update(old, next) {
+  const a = [...old.childNodes], b = [...next.childNodes];
+  b.forEach((n, i) => {
+    const o = a[i];
+    if (!o) return old.append(n);
+    if (o.nodeName !== n.nodeName) return o.replaceWith(n);
+    if (o.nodeType !== 1) { if (o.data !== n.data) o.data = n.data; return; }
+    const input = o.nodeName === 'INPUT', typing = input && (o === document.activeElement && o.type !== 'checkbox' && o.value !== o.dataset.was || o.matches('.wrong'));
+    for (const { name } of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
+    for (const { name, value } of n.attributes) if (o.getAttribute(name) !== value && !(typing && name === 'value')) o.setAttribute(name, value);
+    if (typing) track(o);
+    else if (input) { if (o.value !== n.value) o.value = n.value; o.checked = n.checked; }
+    update(o, n);
+  });
+  a.slice(b.length).forEach(o => o.remove());
+}
 
 addEventListener('hashchange', () => { failed = ''; render(); scrollTo(0, 0); });
 phone.addEventListener('change', () => render());
@@ -189,7 +242,7 @@ const loadNames = async () => { names = (await api('names')).names; };
 const openMine = async id => { mine = null; mine = (await api('profile', { id })).profile; };
 
 function wait(problem, again) {
-  main.innerHTML = `<div class="wait"><span lang="he" dir="rtl">מבצע תניא</span><p>${problem ? esc(problem) : 'Loading…'}</p>${again ? '<button class="primary">Try again</button>' : ''}</div>`;
+  show(`<div class="wait"><span lang="he" dir="rtl">מבצע תניא</span><p>${problem ? esc(problem) : 'Loading…'}</p>${again ? '<button class="primary">Try again</button>' : ''}</div>`);
   if (again) main.querySelector('button').onclick = () => { failed = ''; again(); };
 }
 
@@ -198,16 +251,16 @@ function wait(problem, again) {
 function frontPage() {
   $('#top').hidden = true;
   const name = n => { const at = n.lastIndexOf(' ') + 1; return `${esc(n.slice(0, at))}<b>${esc(n.slice(at))}</b>`; };
-  main.innerHTML = `<div class="cover title"><h1 lang="he" dir="rtl">מבצע תניא</h1><p>Mivtza Tanya</p></div>
+  show(`<div class="cover title"><h1 lang="he" dir="rtl">מבצע תניא</h1><p>Mivtza Tanya</p></div>
     <h2>Choose your name</h2>
     <ul class="names">${[...names].sort(byName).map(b => `<li><a href="#bochur/${esc(b.id)}"><span>${name(b.name)}</span>${icon('right')}</a></li>`).join('')}</ul>
-    <p class="foot"><a href="#admin">Administrator</a></p>`;
+    <p class="foot"><a href="#admin">Administrator</a></p>`);
 }
 
 function signInPage() {
-  main.innerHTML = `<form class="card narrow" id="signin"><h2>Administrator</h2>
+  show(`<form class="card narrow" id="signin"><h2>Administrator</h2>
     <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
-    <button class="primary">Sign in</button></form><p class="foot"><a href="#home" id="back">Back to the names</a></p>`;
+    <button class="primary">Sign in</button></form><p class="foot"><a href="#home" id="back">Back to the names</a></p>`);
   $('#back').onclick = () => { expired = false; };
   $('#signin').onsubmit = async e => {
     e.preventDefault();
@@ -247,12 +300,11 @@ const sorter = () => `<div class="seg" role="group" aria-label="Sort by">${[['co
 
 /** How a test's final mark and credits came out, in one line. Short leaves out the results themselves. */
 function story(t, short) {
-  if (t.final === null) return t.status === 'Not submitted' ? 'No mark yet' : esc(t.status);
+  if (t.final === null) return 'No mark yet';
   const sum = [num(t.mark)];
-  if (t.late) sum.push(`− ${num(t.late)} late`);
   if (t.manual) sum.push(`${signed(t.manual)} adjustment`);
   if (t.bonus) sum.push(`+ ${num(t.bonus)} Shiurim`);
-  const line = [], capped = t.mark - t.late + t.manual + t.bonus > 100;
+  const line = [], capped = t.mark + t.manual + t.bonus > 100;
   if (sum.length > 1 || capped) line.push(sum.join(' ') + (capped ? ', the most is <b>100</b>' : short ? '' : ` = <b>${num(t.final)}</b>`));
   if (!t.credits) line.push(short ? 'Below 80' : 'Below 80, <b>0 credits</b>');
   else if (t.place > 1) line.push(`${num(t.start)} + ${t.place - 1} for earlier tests` + (short ? '' : ` = <b>${credits(t.credits)}</b>`));
@@ -275,23 +327,22 @@ function homePage() {
   const count = f => people.reduce((n, b) => n + f(b), 0);
   const ranked = [...people].sort((a, b) => a.rank - b.rank || byName(a, b)), top = ranked.slice(0, 5);
   const tied = ranked.slice(5).filter(b => b.rank === top.at(-1).rank).length;
-  const problems = data.problems.map(esc).concat(people.flatMap(b => b.warnings.map(w => `${link(b)}: ${esc(w)}`)));
+  const problems = people.flatMap(b => b.warnings.map(w => `${link(b)}: ${esc(w)}`));
   const meter = (c, n, of, what) => `<span class="${c}"><span class="small"><b style="display:inline">${n}</b> of ${of} ${what}</span><span class="meter" style="display:block"><i style="width:${of ? n / of * 100 : 0}%"></i></span></span>`;
-  main.innerHTML = `${head('Home')}
+  show(`${head('Home')}
     <div class="two"><section class="cover sum"><p class="muted">Credits earned so far</p>${total({ combined: s.combined, testing: s.testing, shiurCredits: s.shiurim })}</section>
       <section class="card"><h2>In the lead</h2><ol class="lead">${top.map(b => `<li>${rank(b.rank)}${link(b)}<b>${num(b.combined)}</b></li>`).join('')}</ol>
       <a class="more-link" href="#leaderboard">${tied ? `${tied} more tied, see everybody` : 'See everybody'} ${icon('right')}</a></section></div>
     <section class="card stats">
       <div><b>${num(s.average)}</b><small>Average per bochur</small></div>
       <div><b>${count(b => b.testsDone)} <small>of ${all * data.tests.length}</small></b><small>Tests done</small></div>
-      <div><b>${count(b => b.shiurimDone)} <small>of ${all * data.tests.length * 2}</small></b><small>Shiurim done</small></div>
-      <div><b>${s.late}</b><small>Late tests</small></div></section>
+      <div><b>${count(b => b.shiurimDone)} <small>of ${all * data.tests.length * 2}</small></b><small>Shiurim done</small></div></section>
     ${problems.length ? `<section class="card"><h2>Typed wrong in the Sheet</h2>${problems.map(p => `<p>${p}</p>`).join('')}</section>` : ''}
-    <section class="card flush steps"><h2>Test by test</h2>${data.tests.map((t, i) => `<a href="#marks/${t.n}"><span><b>${esc(t.name)}</b><span class="small muted">${t.due ? esc(when(t.due)) : ''}</span></span>
-      ${meter('t', count(b => b.tests[i].final !== null), all, 'marks')}${meter('s', count(b => b.shiurim[2 * i].done + b.shiurim[2 * i + 1].done), all * 2, 'Shiurim')}</a>`).join('')}</section>`;
+    <section class="card flush steps"><h2>Test by test</h2>${data.tests.map((t, i) => `<a href="#marks/${t.n}"><b>${esc(t.name)}</b>
+      ${meter('t', count(b => b.tests[i].final !== null), all, 'marks')}${meter('s', count(b => b.shiurim[2 * i].done + b.shiurim[2 * i + 1].done), all * 2, 'Shiurim')}</a>`).join('')}</section>`);
 }
 
-function leaderboardPage() { main.innerHTML = head('Leaderboard', '', sorter()) + board(active()); }
+function leaderboardPage() { show(head('Leaderboard', '', sorter()) + board(active())); }
 main.addEventListener('click', e => {
   const b = e.target.closest('[data-sort]');
   if (!b) return;
@@ -300,19 +351,15 @@ main.addEventListener('click', e => {
 
 /** One bochur and one test: his mark, with everything else tucked away until it is needed. */
 function row(b, t, title) {
-  const k = f => `mark|${b.id}|${t.n}|${f}`, due = data.tests[t.n - 1].due || '', id = `x${b.id}-${t.n}`;
-  const submitted = current(k('submitted'), t.submitted || '');
-  const shown = open.has(id) || ['submitted', 'manual', 'override', 'note'].some(f => k(f) in pending);
-  const late = due && submitted > due || t.override !== null || k('override') in pending;
-  return `<div class="row ${shown ? 'open' : ''} ${late ? 'late' : ''}" data-row="${id}" data-due="${due}">
+  const k = f => `mark|${b.id}|${t.n}|${f}`, id = `x${b.id}-${t.n}`;
+  const shown = open.has(id) || k('manual') in pending || k('note') in pending;
+  return `<div class="row ${shown ? 'open' : ''}" data-row="${id}">
     <div class="who">${title}<p>${story(t)}${t.note ? `. Note: ${esc(t.note)}` : ''}</p></div>
     <label class="mark"><span class="vh">Mark for ${esc(b.name)}, ${esc(t.name)}</span>${field(k('mark'), t.mark, 'type="number" min="0" max="200" step="any" inputmode="decimal" enterkeyhint="next" placeholder="Mark"')}</label>
-    <button type="button" data-more aria-expanded="${shown}" aria-controls="${id}"><span>Late or adjust</span>${icon('down')}</button>
+    <button type="button" data-more aria-expanded="${shown}" aria-controls="${id}"><span>Adjust</span>${icon('down')}</button>
     <div class="extra" id="${id}">
-      <label class="full">Handed in ${due ? '(blank if on time)' : '(set the due date in Settings first)'}${field(k('submitted'), t.submitted, 'type="datetime-local"')}</label>
-      <label>Adjust mark${field(k('manual'), t.manual || '', 'type="number" min="-200" max="200" step="any" placeholder="+ or −"')}</label>
-      <label class="lateonly">Late points off${field(k('override'), t.override, `type="number" min="0" max="200" step="any" placeholder="${t.lateMs ? num(t.autoLate) : 'Automatic'}"`)}</label>
-      <label class="full">Note on his page${field(k('note'), t.note, 'maxlength="200"')}</label>
+      <label>Add or take off points${field(k('manual'), t.manual || '', 'type="number" min="-200" max="200" step="any" placeholder="+ or −"')}</label>
+      <label>Note on his page${field(k('note'), t.note, 'maxlength="200"')}</label>
     </div></div>`;
 }
 
@@ -320,15 +367,15 @@ function marksPage(view) {
   const people = active(), latest = Math.max(1, ...people.flatMap(b => b.tests.filter(t => t.final !== null).map(t => t.n)));
   const person = people.find(b => b.id === view);
   if (person) {
-    main.innerHTML = head(esc(person.name), 'All his marks', `<a class="btn" href="#bochur/${esc(person.id)}">${icon('left')}His page</a>`)
-      + `<div class="card flush">${person.tests.map(t => row(person, t, `<strong>${esc(t.name)}</strong>`)).join('')}</div>`;
+    show(head(esc(person.name), 'All his marks', `<a class="btn" href="#bochur/${esc(person.id)}">${icon('left')}His page</a>`)
+      + `<div class="card flush">${person.tests.map(t => row(person, t, `<strong>${esc(t.name)}</strong>`)).join('')}</div>`);
     return;
   }
   markView = data.tests[view - 1] ? +view : markView || latest;
   const t = data.tests[markView - 1], done = people.filter(b => b.tests[markView - 1].final !== null).length;
-  main.innerHTML = head('Marks', `${done} of ${people.length} in${t.due ? `. Due ${esc(when(t.due))}` : ''}`)
+  show(head('Marks', `${done} of ${people.length} in`)
     + `<div class="chips" role="group" aria-label="Test">${data.tests.map(x => `<button data-go="marks/${x.n}" aria-pressed="${x === t}">${esc(x.name)}</button>`).join('')}</div>
-    <div class="card flush">${people.map(b => row(b, b.tests[markView - 1], link(b))).join('')}</div>`;
+    <div class="card flush">${people.map(b => row(b, b.tests[markView - 1], link(b))).join('')}</div>`);
 }
 main.addEventListener('click', e => {
   const go = e.target.closest('[data-go]'), more = e.target.closest('[data-more]');
@@ -338,11 +385,6 @@ main.addEventListener('click', e => {
     more.setAttribute('aria-expanded', on);
     if (on) open.add(r.dataset.row); else open.delete(r.dataset.row);
   }
-});
-main.addEventListener('input', e => {
-  if (!e.target.dataset.key?.endsWith('|submitted')) return;
-  const r = e.target.closest('.row');
-  r.classList.toggle('late', !!r.dataset.due && e.target.value > r.dataset.due);
 });
 // Enter goes to the next mark.
 main.addEventListener('keydown', e => {
@@ -357,17 +399,17 @@ function shiurimPage(view) {
   const box = (b, n) => tick(`shiur|${b.id}|${n}`, b.shiurim[n - 1].done, `${b.name}, Shiur ${n}`);
   if (phone.matches) {
     shiurView = cols.includes(+view) ? +view : shiurView || latest;
-    main.innerHTML = head('Shiurim', `${people.filter(b => b.shiurim[shiurView - 1].done).length} of ${people.length} did Shiur ${shiurView}. It goes with Test ${Math.ceil(shiurView / 2)}.`)
+    show(head('Shiurim', `${people.filter(b => b.shiurim[shiurView - 1].done).length} of ${people.length} did Shiur ${shiurView}. It goes with Test ${Math.ceil(shiurView / 2)}.`)
       + `<div class="chips" role="group" aria-label="Shiur">${cols.map(n => `<button data-go="shiurim/${n}" aria-pressed="${n === shiurView}">${n}</button>`).join('')}</div>
       <p style="margin-bottom:.8rem"><button data-all="${shiurView}">Tick everybody</button></p>
-      <div class="card flush ticks">${people.map(b => `<label><span>${esc(b.name)}</span>${box(b, shiurView)}</label>`).join('')}</div>`;
+      <div class="card flush ticks">${people.map(b => `<label><span>${esc(b.name)}</span>${box(b, shiurView)}</label>`).join('')}</div>`);
     return;
   }
   const pair = n => n % 2 ? 'class="pair"' : '';
-  main.innerHTML = head('Shiurim', 'Tick each Shiur he did. Press a number to tick everybody.') + `<div class="card flush"><div class="scroll"><table class="grid"><thead>
+  show(head('Shiurim', 'Tick each Shiur he did. Press a number to tick everybody.') + `<div class="card flush"><div class="scroll"><table class="grid"><thead>
     <tr><th></th>${data.tests.map(t => `<th colspan="2" class="pair">${esc(t.name)}</th>`).join('')}<th></th></tr>
     <tr><th>Shiur</th>${cols.map(n => `<th ${pair(n)}><button data-all="${n}" aria-label="Tick everybody for Shiur ${n}">${n}</button></th>`).join('')}<th>Credits</th></tr></thead><tbody>
-    ${people.map(b => `<tr><td>${link(b)}</td>${cols.map(n => `<td ${pair(n)}><label>${box(b, n)}</label></td>`).join('')}<td>${num(b.shiurCredits)}</td></tr>`).join('')}</tbody></table></div></div>`;
+    ${people.map(b => `<tr><td>${link(b)}</td>${cols.map(n => `<td ${pair(n)}><label>${box(b, n)}</label></td>`).join('')}<td>${num(b.shiurCredits)}</td></tr>`).join('')}</tbody></table></div></div>`);
 }
 main.addEventListener('click', e => {
   const n = e.target.closest('[data-all]')?.dataset.all;
@@ -381,29 +423,24 @@ main.addEventListener('click', e => {
 function bochurPage(b) {
   if (!b) return wait('That name was not found.');
   const rows = data ? null : mine.board;
-  main.innerHTML = `${data ? '' : `<p style="margin-bottom:.8rem"><a class="btn quiet" href="#home">${icon('left')}All names</a></p>`}
+  show(`${data ? '' : `<p style="margin-bottom:.8rem"><a class="btn quiet" href="#home">${icon('left')}All names</a></p>`}
     <section class="cover"><div class="head" style="margin:0 0 1.4rem"><h1>${esc(b.name)}</h1>${data ? `<a class="btn" style="color:var(--text)" href="#marks/${esc(b.id)}">${icon('marks')}Edit marks</a>` : ''}</div>
       <p class="muted">Credits${b.rank ? `, number ${b.rank} on the leaderboard` : ''}</p>${total(b)}</section>
     <section class="card flush"><h2>Tests</h2><ul class="tests"><li class="cap"><span></span><span class="v">Mark</span><span class="v">Credits</span></li>
       ${b.tests.map(t => t.final === null ? `<li class="none"><span>${esc(t.name)}</span><span class="v" style="grid-column:2/-1">${story(t)}</span></li>`
         : `<li><div><strong>${esc(t.name)}</strong><p>${[story(t, true), esc(t.note)].filter(Boolean).join('<br>')}</p></div><span class="v">${num(t.final)}</span><span class="v ${t.credits ? 'cr' : 'muted'}">${num(t.credits)}</span></li>`).join('')}</ul></section>
     <section class="card"><h2>Shiurim</h2><div class="bubbles">${b.shiurim.map(s => `<div ${s.done ? 'class="done"' : ''}><b>${s.n}</b>${s.done ? `+${num(s.credits)}` : '<span aria-label="Not done">–</span>'}</div>`).join('')}</div></section>
-    ${rows ? head('Leaderboard', '', sorter()) + board(rows, b.name) : ''}${data ? '' : rules()}`;
+    ${rows ? head('Leaderboard', '', sorter()) + board(rows, b.name) : ''}${data ? '' : rules()}`);
   if (!data) document.title = `${b.name} · Mivtza Tanya`;
 }
 
 function settingsPage() {
-  const s = data.settings, k = f => `settings|||${f}`;
-  main.innerHTML = `${head('Settings')}
-    <section class="card"><h2>When each test is due</h2><div class="dues">${data.tests.map(t => `<label>${esc(t.name)}${field(`test||${t.n}|due`, t.due, 'type="datetime-local"')}</label>`).join('')}</div></section>
-    <section class="card"><h2>Late tests</h2><div class="pairf">
-      <label>Points off for each day${field(k('points'), s.points, 'type="number" min="0" max="200" step="any" inputmode="decimal"')}</label>
-      <label>The most to take off${field(k('max'), s.max, 'type="number" min="0" max="200" step="any" inputmode="decimal" placeholder="No limit"')}</label></div>
-      <p class="muted small" style="margin-top:.8rem">Part of a day counts as a whole day.</p></section>
-    <section class="card"><label class="switch">Show the leaderboard on the bochurim's pages${tick(k('showBoard'), s.showBoard)}</label></section>
+  show(`${head('Settings')}
+    <section class="card"><label class="switch">Show the leaderboard on the bochurim's pages${tick('settings|||showBoard', data.settings.showBoard)}</label></section>
     ${rules()}
-    <p><button id="signout">Sign out on this device</button></p>`;
+    <p><button id="signout">Sign out on this device</button></p>`);
   $('#signout').onclick = () => {
+    if (sending.length) return say('Still saving. Try again in a moment.');
     if (Object.keys(pending).length) return say('Save or undo your changes first.');
     forget();
     location.hash = '#home';

@@ -1,6 +1,5 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const fake = require('./fake-google');
-const H = 3600000;
 
 function start(names = ['Mendel', 'Levi']) {
   const g = fake(); g.setup(); assert.equal(g.storePassword('correct horse'), 'Password saved.');
@@ -35,30 +34,43 @@ test('a perfect record earns 145 + 55', () => {
   assert.deepEqual([b.testing, b.shiurCredits, b.combined], [145, 55, 200]);
 });
 
-test('final mark: late, adjustment, Shiurim bonus, limits', () => {
+test('final mark: adjustment, Shiurim bonus, limits', () => {
   const { save, mark } = start();
-  let d = save({ type: 'test', test: 1, fields: { due: '2026-11-10T21:00' } }, mark('B001', 1, { mark: 78, submitted: '2026-11-11T21:01', manual: -1 }),
-    { type: 'shiur', id: 'B001', shiur: 1, done: true }, { type: 'shiur', id: 'B001', shiur: 2, done: true }, { type: 'shiur', id: 'B001', shiur: 3, done: true });
-  let t = d.bochurim[0].tests[0];
-  assert.deepEqual([t.lateText, t.autoLate, t.bonus, t.final, t.credits, t.status], ['1d 1m', 10, 10, 77, 0, 'Late']);
+  const shiur = n => ({ type: 'shiur', id: 'B001', shiur: n, done: true });
+  let d = save(mark('B001', 1, { mark: 78, manual: -11 }), shiur(1), shiur(2), shiur(3)), t = d.bochurim[0].tests[0];
+  assert.deepEqual([t.bonus, t.final, t.credits], [10, 77, 0]);
   assert.equal(d.bochurim[0].tests[1].bonus, 5);
-  t = save(mark('B001', 1, { override: 0 })).bochurim[0].tests[0];
-  assert.deepEqual([t.autoLate, t.late, t.final], [10, 0, 87]);
-  save(mark('B001', 1, { override: '' }));
+  t = save(mark('B001', 1, { manual: '' })).bochurim[0].tests[0];
+  assert.deepEqual([t.manual, t.final, t.credits], [0, 88, 7]);
   assert.equal(save(mark('B001', 1, { mark: 5, manual: -50 })).bochurim[0].tests[0].final, 0);
   assert.equal(save(mark('B001', 1, { mark: 105, manual: '' })).bochurim[0].tests[0].final, 100);
+  assert.equal(save(mark('B001', 1, { mark: '' })).bochurim[0].tests[0].final, null);
 });
 
-test('late penalty: 5 a day up to 20, by default and when changed', () => {
-  const { lateDeduction: d } = fake(), s = { points: 5, max: 20 };
-  assert.deepEqual([0, 1, 24 * H, 24 * H + 1, 72 * H + 1, 999 * H].map(x => d(x, s)), [0, 5, 5, 10, 20, 20]);
-  assert.equal(d(240 * H, { points: 5, max: null }), 50);
-  const { save, mark } = start();
-  const due = { type: 'test', test: 1, fields: { due: '2026-11-10T21:00' } };
-  let r = save(due, mark('B001', 1, { mark: 90, submitted: '2026-11-10T21:00' }), mark('B002', 1, { mark: 90, submitted: '2026-11-30T21:00' }));
-  assert.deepEqual(r.bochurim.map(b => b.tests[0].late), [0, 20]);
-  r = save({ type: 'settings', fields: { points: 2, max: '' } });
-  assert.deepEqual(r.bochurim.map(b => b.tests[0].late), [0, 40]);
+test('saving is quick: each tab is read once, before anything is written, and only changes are written', () => {
+  const { g, save, mark } = start(Array.from({ length: 28 }, (_, i) => 'Bochur ' + i));
+  g.trips.length = 0; save(mark('B007', 1, { mark: 85 }));
+  const reads = g.trips.filter(t => t === 'read').length, writes = g.trips.length - reads;
+  assert.equal(reads, 6); assert.equal(g.trips.lastIndexOf('read'), 5); assert.ok(writes <= 16, writes + ' writes');
+  g.trips.length = 0; save(mark('B007', 1, { mark: 85 }));
+  assert.equal(g.trips.length, 6);
+  g.trips.length = 0; g.post({ action: 'names' }); assert.equal(g.trips.length, 1);
+});
+
+test('extra columns, such as the old late ones, are left alone', () => {
+  const { g, token, save, mark } = start();
+  save(mark('B001', 1, { mark: 90, manual: 2 }));
+  // The Marks tab as it used to be: Submitted, Set late deduction, Status, Late by and Automatic late deduction were in between.
+  const ms = g.ss.getSheetByName('Marks'), rows = ms.getDataRange().getValues();
+  const old = rows.map((r, i) => [...r.slice(0, 4), i ? '' : 'Submitted', r[4], i ? '' : 'Set late deduction (blank = automatic)', r[5], ...['Status', 'Late by', 'Automatic late deduction'].map(h => i ? 'x' : h), ...r.slice(6)]);
+  ms.getRange(1, 1, old.length, 15).setValues(old);
+  const st = g.ss.getSheetByName('Settings'); st.getRange(3, 1, 1, 2).setValues([st.getRange(2, 1, 1, 2).getValues()[0]]); st.getRange(2, 1, 1, 2).setValues([['Points deducted', 5]]);
+  let b = g.post({ action: 'load', token }).data; assert.equal(b.settings.showBoard, true);
+  assert.deepEqual([b.bochurim[0].tests[0].final, b.bochurim[0].testing], [92, 8.5]);
+  b = save(mark('B002', 1, { mark: 100, note: 'Good' })).bochurim[1]; assert.equal(b.testing, 10);
+  assert.deepEqual(ms.getRange(12, 1, 1, 15).getValues()[0], ['B002', 'Levi', 1, 100, '', '', '', 'Good', 'x', 'x', 'x', 0, 100, 1, 10]);
+  ms.getRange(1, 15).setValue('Something else');
+  assert.match(g.post({ action: 'load', token }).error, /missing its "Credits" heading/);
 });
 
 test('typing straight into the Sheet works, and sorting it is harmless', () => {
@@ -67,13 +79,13 @@ test('typing straight into the Sheet works, and sorting it is harmless', () => {
   bs.getRange(2, 2).setValue('Zalman'); bs.getRange(3, 2).setValue('Yossi');
   g.onEdit({ range: bs.getRange(3, 2) });
   assert.equal(ms.getLastRow(), 21);
-  const rows = ms.getRange(2, 1, 20, 15).getValues().reverse();
-  ms.getRange(2, 1, 20, 15).setValues(rows);
+  const rows = ms.getRange(2, 1, 20, 10).getValues().reverse();
+  ms.getRange(2, 1, 20, 10).setValues(rows);
   const at = rows.findIndex(r => r[0] === 'B002' && r[2] === 1) + 2;
   ms.getRange(at, 4).setValue(100); g.onEdit({ range: ms.getRange(at, 4) });
-  assert.deepEqual(ms.getRange(at, 13, 1, 3).getValues()[0], [100, 1, 10]);
+  assert.deepEqual(ms.getRange(at, 8, 1, 3).getValues()[0], [100, 1, 10]);
   assert.deepEqual(g.ss.getSheetByName('Leaderboard').getRange(2, 1, 2, 5).getValues(), [[1, 'Yossi', 10, 0, 10], [2, 'Zalman', 0, 0, 0]]);
-  ms.getRange(at, 4).setValue('abc'); ms.getRange(at, 5).setValue('yesterday'); g.refresh();
+  ms.getRange(at, 4).setValue('abc'); ms.getRange(at, 5).setValue('two'); g.refresh();
   const b = g.post({ action: 'load', token }).data.bochurim[1];
   assert.equal(b.combined, 0); assert.equal(b.warnings.length, 2);
   const before = JSON.stringify(g.ss.getSheets().map(s => s.cells)); g.setup();
@@ -116,7 +128,7 @@ test('access: changing or seeing everything needs the password; anybody can open
 test('bad input saves nothing at all, and copied names cannot become formulas', () => {
   const { g, token, mark, add } = start();
   const bad = c => g.post({ action: 'save', token, changes: [mark('B001', 1, { mark: 90 }), c] });
-  for (const c of [mark('B001', 2, { mark: 'abc' }), mark('B001', 2, { mark: 900 }), mark('B001', 11, { mark: 90 }), mark('B999', 1, { mark: 90 }), mark('B001', 2, { submitted: 'soon' }), { type: 'shiur', id: 'B001', shiur: 21, done: true }, { type: 'add', fields: { name: 'X' } }]) assert.equal(bad(c).ok, false);
+  for (const c of [mark('B001', 2, { mark: 'abc' }), mark('B001', 2, { mark: 900 }), mark('B001', 11, { mark: 90 }), mark('B999', 1, { mark: 90 }), mark('B001', 2, { manual: 'two' }), { type: 'test', test: 1, fields: { due: '2026-11-10T21:00' } }, { type: 'shiur', id: 'B001', shiur: 21, done: true }, { type: 'add', fields: { name: 'X' } }]) assert.equal(bad(c).ok, false);
   assert.equal(g.post({ action: 'load', token }).data.bochurim[0].testsDone, 0);
   add('+Zalman'); assert.equal(g.ss.getSheetByName('Leaderboard').getRange(2, 2, 3, 1).getValues().flat().includes('Zalman'), true);
 });
