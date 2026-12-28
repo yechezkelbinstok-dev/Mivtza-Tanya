@@ -3,19 +3,28 @@ const $ = s => document.querySelector(s);
 const main = $('#main');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = n => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
-const signed = n => (n < 0 ? '−' : '+') + num(Math.abs(n));
-const nth = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
-const when = s => s ? new Date(s).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const signed = n => (n < 0 ? '− ' : '+ ') + num(Math.abs(n));
+const credits = n => `${num(n)} ${n === 1 ? 'credit' : 'credits'}`;
+const when = s => s ? new Date(s).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+const ICONS = {
+  home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  leaderboard: '<path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2"/><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2"/><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3"/><path d="M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3"/>',
+  marks: '<path d="M13 21h8"/><path d="m15 5 4 4"/><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+  shiurim: '<path d="M12 5v16"/><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/>',
+  settings: '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  right: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  left: '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>'
+};
 
-const PAGES = { home: ['Leaderboard', boardPage], marks: ['Marks', marksPage], shiurim: ['Shiurim', shiurimPage], settings: ['Settings', settingsPage] };
-const phone = matchMedia('(max-width: 960px)');
+const PAGES = { home: ['Home', homePage], leaderboard: ['Leaderboard', leaderboardPage], marks: ['Marks', marksPage], shiurim: ['Shiurim', shiurimPage], settings: ['Settings', settingsPage] };
+const phone = matchMedia('(max-width: 860px)');
 
 let token = localStorage.getItem('tanya-token');
 let data = null;       // everything, for the administrator
-let names = null;      // everybody's name, for the front page
-let board = null;      // the leaderboard everybody sees, if it is switched on
+let names = null;      // the list on the front page
 let mine = null;       // the page of the bochur who was picked
-let me = localStorage.getItem('tanya-me'); // the last name picked on this device
 let failed = '';       // why the page could not load
 let expired = false;   // signed out by the Sheet, so ask for the password
 let busy = false;
@@ -84,14 +93,13 @@ function keep() {
   else localStorage.removeItem('tanya-unsaved');
   const n = data ? Object.keys(pending).length : 0;
   $('#savebar').hidden = !n;
-  $('#savecount').textContent = n + (n === 1 ? ' change' : ' changes') + ' not saved';
+  $('#savecount').textContent = n + (n === 1 ? ' change' : ' changes');
 }
 
 function track(el) {
   const value = el.type === 'checkbox' ? el.checked : el.value;
   const changed = String(value) !== el.dataset.was;
   el.classList.toggle('changed', changed);
-  el.classList.toggle('blank', value === '');
   el.classList.toggle('wrong', !el.validity.valid);
   if (changed && el.validity.valid) pending[el.dataset.key] = value;
   else delete pending[el.dataset.key];
@@ -130,8 +138,8 @@ function current(key, value) {
 }
 function field(key, value, attrs = '') {
   value = String(value ?? '');
-  const now = current(key, value), look = (now === value ? '' : 'changed ') + (now === '' ? 'blank' : '');
-  return `<input data-key="${esc(key)}" data-was="${esc(value)}" value="${esc(now)}" class="${look}" ${attrs}>`;
+  const now = current(key, value);
+  return `<input data-key="${esc(key)}" data-was="${esc(value)}" value="${esc(now)}" ${now === value ? '' : 'class="changed"'} ${attrs}>`;
 }
 function tick(key, on, label) {
   const now = current(key, !!on);
@@ -145,8 +153,6 @@ const lastName = b => b.name.split(' ').at(-1);
 const byName = (a, b) => lastName(a).localeCompare(lastName(b)) || a.name.localeCompare(b.name);
 const active = () => data.bochurim.filter(b => b.active).sort(byName);
 const link = b => `<a href="#bochur/${esc(b.id)}">${esc(b.name)}</a>`;
-const show = html => { main.innerHTML = `<div class="wrap">${html}</div>`; };
-const head = (title, under = '', side = '') => `<div class="head"><div><h1>${title}</h1>${under ? `<p class="mute">${under}</p>` : ''}</div>${side}</div>`;
 
 addEventListener('hashchange', () => { failed = ''; render(); scrollTo(0, 0); });
 phone.addEventListener('change', () => render());
@@ -154,17 +160,17 @@ phone.addEventListener('change', () => render());
 function render() {
   const [page, id] = location.hash.slice(1).split('/');
   const admin = !!(data && token);
-  const at = page === 'bochur' || page === 'credits' || admin && PAGES[page] ? page : 'home';
-  const tabs = admin ? Object.entries(PAGES).map(([k, [label]]) => [k, label]) : [['home', 'Leaderboard'], ['credits', 'How credits work']];
-  $('#nav').innerHTML = tabs.map(([k, label]) => `<a href="#${k}" ${k === at ? 'aria-current="page"' : ''}>${label}</a>`).join('');
-  $('#foot').innerHTML = admin ? '<a href="#credits">How credits work</a>' : '<a href="#admin">Administrator</a>';
-  document.body.classList.remove('front');
+  document.body.classList.toggle('admin', admin);
   document.title = 'Mivtza Tanya';
+  $('#nav').hidden = !admin;
+  $('#top').hidden = false;
   if (!window.TANYA_API) return wait('The website is not connected to a Google Sheet yet. See the README.');
-  if (page === 'credits') creditsPage();
-  else if (admin) {
-    if (page === 'bochur') bochurPage(data.bochurim.find(b => b.id === id));
-    else PAGES[at][1](id);
+  if (admin) {
+    const name = PAGES[page] || page === 'bochur' ? page : 'home';
+    $('#nav').innerHTML = Object.entries(PAGES).map(([k, [label]]) => `<a href="#${k}" ${k === (name === 'bochur' ? 'leaderboard' : name) ? 'aria-current="page"' : ''}>${icon(k)}${label}</a>`).join('');
+    if (name === 'bochur') bochurPage(data.bochurim.find(b => b.id === id));
+    else PAGES[name][1](id);
+    main.querySelector('.chips [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   } else if (token) {
     if (failed) wait(failed, loadData); else { wait(); if (!busy) loadData(); }
   } else if (expired || page === 'admin' || PAGES[page] && page !== 'home') signInPage();
@@ -172,37 +178,37 @@ function render() {
     if (mine?.bochur.id === id) bochurPage(mine.bochur);
     else if (failed) wait(failed, () => load(() => openMine(id)));
     else { wait(); if (!busy) load(() => openMine(id)); }
-  } else if (names) boardPage();
-  else if (failed) wait(failed, () => load(loadFront));
-  else { wait(); if (!busy) load(loadFront); }
+  } else if (names) frontPage();
+  else if (failed) wait(failed, () => load(loadNames));
+  else { wait(); if (!busy) load(loadNames); }
   keep();
 }
 
 const loadData = () => load(async () => { data = (await api('load', { token })).data; });
-async function openMine(id) {
-  mine = null;
-  mine = (await api('profile', { id })).profile;
-  board = mine.board;
-  localStorage.setItem('tanya-me', me = id);
-}
-/** The leaderboard comes along with any bochur's page, so ask for one together with the names. */
-async function loadFront() {
-  const one = id => api('profile', { id }).then(r => r.profile.board);
-  const [list, first] = await Promise.all([api('names'), one(me || 'B001').catch(() => undefined)]);
-  board = first === undefined && list.names.length ? await one(list.names[0].id) : first || null;
-  names = list.names;
-}
+const loadNames = async () => { names = (await api('names')).names; };
+const openMine = async id => { mine = null; mine = (await api('profile', { id })).profile; };
 
 function wait(problem, again) {
-  show(`<div class="wait"><p>${problem ? esc(problem) : 'Loading…'}</p>${again ? '<button class="primary">Try again</button>' : ''}</div>`);
+  main.innerHTML = `<div class="wait"><span lang="he" dir="rtl">מבצע תניא</span><p>${problem ? esc(problem) : 'Loading…'}</p>${again ? '<button class="primary">Try again</button>' : ''}</div>`;
   if (again) main.querySelector('button').onclick = () => { failed = ''; again(); };
 }
 
+/* ---------- front page and signing in ---------- */
+
+function frontPage() {
+  $('#top').hidden = true;
+  const name = n => { const at = n.lastIndexOf(' ') + 1; return `${esc(n.slice(0, at))}<b>${esc(n.slice(at))}</b>`; };
+  main.innerHTML = `<div class="cover title"><h1 lang="he" dir="rtl">מבצע תניא</h1><p>Mivtza Tanya</p></div>
+    <h2>Choose your name</h2>
+    <ul class="names">${[...names].sort(byName).map(b => `<li><a href="#bochur/${esc(b.id)}"><span>${name(b.name)}</span>${icon('right')}</a></li>`).join('')}</ul>
+    <p class="foot"><a href="#admin">Administrator</a></p>`;
+}
+
 function signInPage() {
-  show(`<form class="sign" id="signin"><h1>Administrator</h1>
+  main.innerHTML = `<form class="card narrow" id="signin"><h2>Administrator</h2>
     <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
-    <button class="primary">Sign in</button></form>`);
-  $('#nav').onclick = $('.logo').onclick = () => { expired = false; };
+    <button class="primary">Sign in</button></form><p class="foot"><a href="#home" id="back">Back to the names</a></p>`;
+  $('#back').onclick = () => { expired = false; };
   $('#signin').onsubmit = async e => {
     e.preventDefault();
     const password = e.target.password.value;
@@ -217,105 +223,121 @@ function signInPage() {
   };
 }
 
-/* ---------- pages everybody sees ---------- */
+/* ---------- pieces used on several pages ---------- */
 
-function standings(rows) {
+const head = (title, under = '', side = '') => `<div class="head"><div><h1>${title}</h1>${under ? `<p>${under}</p>` : ''}</div>${side}</div>`;
+
+/** The two parts of a total, drawn to scale. */
+function parts(b, of = b.combined) {
+  const part = (c, v) => v ? `<i class="${c}" style="width:${v / of * 100}%"></i>` : '';
+  return of ? part('t', b.testing) + part('s', b.shiurCredits) : '';
+}
+const total = b => `<p class="big">${num(b.combined)}</p><div class="split" aria-hidden="true">${parts(b)}</div>
+  <div class="key"><span class="t">Tests <b>${num(b.testing)}</b></span><span class="s">Shiurim <b>${num(b.shiurCredits)}</b></span></div>`;
+const rank = n => `<span class="rank r${n}">${n}</span>`;
+
+function board(rows, me) {
   const list = [...rows].sort((a, b) => b[sort] - a[sort] || a.rank - b.rank || byName(a, b));
-  const col = (k, label) => `<th ${k === sort ? 'aria-sort="descending"' : ''}><button data-sort="${k}">${label}</button></th>`;
-  return `<table class="stand"><thead><tr><th><span class="vh">Place</span></th><th class="l">Name</th>${col('testing', 'Tests')}${col('shiurCredits', 'Shiurim')}${col('combined', 'Total')}</tr></thead><tbody>
-    ${list.map(b => `<tr ${!data && b.id === me ? 'class="me"' : ''}><td>${b.rank}</td><td class="l">${link(b)}</td><td>${num(b.testing)}</td><td>${num(b.shiurCredits)}</td><td><b>${num(b.combined)}</b></td></tr>`).join('')}</tbody></table>`;
+  const top = Math.max(...list.map(b => b.combined), 1);
+  const bar = b => `<div class="bar" aria-hidden="true">${parts(b, top)}</div>`;
+  return `<div class="card flush"><table class="board"><thead><tr><th><span class="vh">Rank</span></th><th>Name</th><th class="bars wide"><span class="vh">Chart</span></th><th class="n wide t2">Tests</th><th class="n wide s2">Shiurim</th><th class="n">Total</th></tr></thead><tbody>
+    ${list.map(b => `<tr ${b.name === me ? 'class="me"' : ''}><td>${rank(b.rank)}</td><td>${b.id ? link(b) : `<span class="name">${esc(b.name)}</span>`}<div class="phone">${bar(b)}<span class="small muted key"><span class="t">Tests <b>${num(b.testing)}</b></span><span class="s">Shiurim <b>${num(b.shiurCredits)}</b></span></span></div></td><td class="bars wide">${bar(b)}</td><td class="n wide">${num(b.testing)}</td><td class="n wide">${num(b.shiurCredits)}</td><td class="n"><span class="total">${num(b.combined)}</span></td></tr>`).join('')}</tbody></table></div>`;
+}
+const sorter = () => `<div class="seg" role="group" aria-label="Sort by">${[['combined', 'Total'], ['testing', 'Tests'], ['shiurCredits', 'Shiurim']].map(([k, l]) => `<button data-sort="${k}" aria-pressed="${k === sort}">${l}</button>`).join('')}</div>`;
+
+/** How a test's final mark and credits came out, in one line. Short leaves out the results themselves. */
+function story(t, short) {
+  if (t.final === null) return t.status === 'Not submitted' ? 'No mark yet' : esc(t.status);
+  const sum = [num(t.mark)];
+  if (t.late) sum.push(`− ${num(t.late)} late`);
+  if (t.manual) sum.push(`${signed(t.manual)} adjustment`);
+  if (t.bonus) sum.push(`+ ${num(t.bonus)} Shiurim`);
+  const line = [], capped = t.mark - t.late + t.manual + t.bonus > 100;
+  if (sum.length > 1 || capped) line.push(sum.join(' ') + (capped ? ', the most is <b>100</b>' : short ? '' : ` = <b>${num(t.final)}</b>`));
+  if (!t.credits) line.push(short ? 'Below 80' : 'Below 80, <b>0 credits</b>');
+  else if (t.place > 1) line.push(`${num(t.start)} + ${t.place - 1} for earlier tests` + (short ? '' : ` = <b>${credits(t.credits)}</b>`));
+  else if (!short) line.push(`<b>${credits(t.credits)}</b>`);
+  return line.join('. ');
 }
 
-function boardPage() {
-  if (data) {
-    const wrong = data.problems.map(esc).concat(active().flatMap(b => b.warnings.map(w => `${link(b)}: ${esc(w)}`)));
-    return show(head('Leaderboard') + wrong.map(w => `<p>Typed wrong in the Sheet: ${w}</p>`).join('') + standings(active()));
-  }
-  const list = [...names].sort(byName), rows = board?.map(b => ({ ...b, id: names.find(n => n.name === b.name)?.id }));
-  document.body.classList.add('front');
-  main.innerHTML = `<section class="band"><div class="wrap masthead"><h1><span lang="he" dir="rtl">מבצע תניא</span><small>Mivtza Tanya</small></h1>
-      <label>See your marks and Shiurim<select id="pick"><option value="">Choose your name</option>${list.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select></label></div></section>
-    <div class="wrap">${rows ? standings(rows) : `<table class="stand"><tbody>${list.map(b => `<tr><td class="l" style="width:auto">${link(b)}</td></tr>`).join('')}</tbody></table>`}</div>`;
-  $('#pick').onchange = e => { if (e.target.value) location.hash = 'bochur/' + e.target.value; };
+function rules() {
+  return `<div class="card"><h2>How credits work</h2><dl class="rules">
+    <div><dt>Tests</dt><dd>80 to 89 earns 7, 90 to 99 earns 8.5, and 100 earns 10. Each test done before it adds 1 more.</dd></div>
+    <div><dt>Below 80</dt><dd>No credits, but it still counts as a test done, so the next ones are worth more. A missed test does not.</dd></div>
+    <div><dt>Shiurim</dt><dd>The first earns 0.85, and each one after earns 0.2 more. All 20 earn 55.</dd></div>
+    <div><dt>Shiurim help your mark</dt><dd>Each test has two Shiurim. Every one you do adds 5 points to that test, up to 100.</dd></div></dl></div>`;
 }
+
+/* ---------- pages ---------- */
+
+function homePage() {
+  const s = data.summary, people = active(), all = people.length;
+  const count = f => people.reduce((n, b) => n + f(b), 0);
+  const ranked = [...people].sort((a, b) => a.rank - b.rank || byName(a, b)), top = ranked.slice(0, 5);
+  const tied = ranked.slice(5).filter(b => b.rank === top.at(-1).rank).length;
+  const problems = data.problems.map(esc).concat(people.flatMap(b => b.warnings.map(w => `${link(b)}: ${esc(w)}`)));
+  const meter = (c, n, of, what) => `<span class="${c}"><span class="small"><b style="display:inline">${n}</b> of ${of} ${what}</span><span class="meter" style="display:block"><i style="width:${of ? n / of * 100 : 0}%"></i></span></span>`;
+  main.innerHTML = `${head('Home')}
+    <div class="two"><section class="cover sum"><p class="muted">Credits earned so far</p>${total({ combined: s.combined, testing: s.testing, shiurCredits: s.shiurim })}</section>
+      <section class="card"><h2>In the lead</h2><ol class="lead">${top.map(b => `<li>${rank(b.rank)}${link(b)}<b>${num(b.combined)}</b></li>`).join('')}</ol>
+      <a class="more-link" href="#leaderboard">${tied ? `${tied} more tied, see everybody` : 'See everybody'} ${icon('right')}</a></section></div>
+    <section class="card stats">
+      <div><b>${num(s.average)}</b><small>Average per bochur</small></div>
+      <div><b>${count(b => b.testsDone)} <small>of ${all * data.tests.length}</small></b><small>Tests done</small></div>
+      <div><b>${count(b => b.shiurimDone)} <small>of ${all * data.tests.length * 2}</small></b><small>Shiurim done</small></div>
+      <div><b>${s.late}</b><small>Late tests</small></div></section>
+    ${problems.length ? `<section class="card"><h2>Typed wrong in the Sheet</h2>${problems.map(p => `<p>${p}</p>`).join('')}</section>` : ''}
+    <section class="card flush steps"><h2>Test by test</h2>${data.tests.map((t, i) => `<a href="#marks/${t.n}"><span><b>${esc(t.name)}</b><span class="small muted">${t.due ? esc(when(t.due)) : ''}</span></span>
+      ${meter('t', count(b => b.tests[i].final !== null), all, 'marks')}${meter('s', count(b => b.shiurim[2 * i].done + b.shiurim[2 * i + 1].done), all * 2, 'Shiurim')}</a>`).join('')}</section>`;
+}
+
+function leaderboardPage() { main.innerHTML = head('Leaderboard', '', sorter()) + board(active()); }
 main.addEventListener('click', e => {
   const b = e.target.closest('[data-sort]');
   if (!b) return;
   sort = b.dataset.sort; render(); main.querySelector(`[data-sort=${sort}]`).focus();
 });
 
-/** The same page for the bochur himself and for the administrator. */
-function bochurPage(b) {
-  if (!b) return wait('That name was not found.');
-  const taken = b.tests.filter(t => t.final !== null), late = taken.some(t => t.late), manual = taken.some(t => t.manual);
-  const cols = 5 + late + manual, last = Math.max(0, ...b.tests.filter(t => t.status !== 'Not submitted').map(t => t.n));
-  const short = t => esc(t.name.replace(/^Test /, '')), left = b.tests.slice(last);
-  const rest = !left.length ? '' : !last ? 'No marks yet.' : left.length === 1 ? `Test ${left[0].n} has no mark yet.` : `Tests ${last + 1} to ${b.tests.length} have no marks yet.`;
-  main.innerHTML = `<section class="band"><div class="wrap who"><div><h1>${esc(b.name)}</h1>${data ? `<p style="margin:.5rem 0 0"><a href="#marks/${esc(b.id)}">Edit his marks</a></p>` : ''}</div>
-      <dl class="score">${b.rank ? `<div><dt>place</dt><dd>${nth(b.rank)}</dd></div>` : ''}<div><dt>${b.combined === 1 ? 'credit' : 'credits'}</dt><dd>${num(b.combined)}</dd></div></dl></div></section>
-    <div class="wrap his"><section><h2>Tests</h2><table class="log"><thead><tr><th class="l">Test</th><th>Mark</th>${late ? '<th>Late</th>' : ''}${manual ? '<th>Adjusted</th>' : ''}<th>Shiurim</th><th>Final</th><th>Credits</th></tr></thead><tbody>
-      ${b.tests.slice(0, last).map(t => t.final === null ? `<tr><td class="l">${short(t)}</td><td colspan="${cols - 1}" class="mute">${t.status === 'Not submitted' ? 'No mark yet' : esc(t.status)}</td></tr>`
-        : `<tr><td class="l">${short(t)}</td><td>${num(t.mark)}</td>${late ? `<td>${t.late ? '−' + num(t.late) : ''}</td>` : ''}${manual ? `<td>${t.manual ? signed(t.manual) : ''}</td>` : ''}<td>${t.bonus ? '+' + num(t.bonus) : ''}</td><td class="final ${t.final < 80 ? 'low' : ''}">${num(t.final)}</td><td class="final">${num(t.credits)}</td></tr>`
-          + (t.note ? `<tr class="note"><td></td><td colspan="${cols - 1}">${esc(t.note)}</td></tr>` : '')).join('')}${rest ? `<tr><td class="l mute" colspan="${cols}">${rest}</td></tr>` : ''}</tbody>
-      <tfoot><tr><td class="l" colspan="${cols - 1}">Total from tests</td><td><b>${num(b.testing)}</b></td></tr></tfoot></table></section>
-    <section><h2>Shiurim</h2><div class="card20">${b.shiurim.map(s => `<div ${s.done ? 'class="done"' : ''}><b>${s.n}</b>${s.done ? '+' + num(s.credits) : ''}</div>`).join('')}</div>
-    <table class="log"><tfoot><tr><td class="l">Total from Shiurim</td><td><b>${num(b.shiurCredits)}</b></td></tr></tfoot></table></section></div>`;
-  if (!data) document.title = `${b.name} · Mivtza Tanya`;
-}
-
-function creditsPage() {
-  show(`${head('How credits work')}
-    <h2>Tests</h2><p class="text">How many credits a test earns depends on your final mark and on how many tests you did before it.</p>
-    <table class="worth"><thead><tr><th class="l">Final mark</th><th>80 to 89</th><th>90 to 99</th><th>100</th></tr></thead><tbody>
-      ${[...Array(10).keys()].map(i => `<tr><td class="l">${nth(i + 1)} test you do</td>${[7, 8.5, 10].map(c => `<td>${c + i}</td>`).join('')}</tr>`).join('')}</tbody></table>
-    <p class="text" style="margin-top:.9rem">A test below 80 earns nothing, but it still counts as a test you did, so your next ones are worth more. A test you missed doesn't count.</p>
-    <h2>Shiurim</h2><p class="text">The first Shiur earns 0.85 credits, and each one after it earns 0.2 more than the last. All 20 together earn 55.</p>
-    <p class="text">Shiurim also raise your marks. Two Shiurim go with each test, and each one you do adds 5 points to it. A mark can't go over 100.</p>`);
-}
-
-/* ---------- pages for the administrator ---------- */
-
-/** One bochur and one test. Wide screens show every field; phones show the mark, with the rest under "More". */
+/** One bochur and one test: his mark, with everything else tucked away until it is needed. */
 function row(b, t, title) {
   const k = f => `mark|${b.id}|${t.n}|${f}`, due = data.tests[t.n - 1].due || '', id = `x${b.id}-${t.n}`;
   const submitted = current(k('submitted'), t.submitted || '');
   const shown = open.has(id) || ['submitted', 'manual', 'override', 'note'].some(f => k(f) in pending);
-  const late = due && submitted > due || t.override !== null || k('override') in pending, done = t.final !== null;
-  const bits = [t.late && `−${num(t.late)} late`, t.manual && `${signed(t.manual)} adjusted`, t.bonus && `+${num(t.bonus)} Shiurim`].filter(Boolean).join(', ');
+  const late = due && submitted > due || t.override !== null || k('override') in pending;
   return `<div class="row ${shown ? 'open' : ''} ${late ? 'late' : ''}" data-row="${id}" data-due="${due}">
-    <div class="name">${title}<span class="sum">${done ? `${bits ? `${bits}. ` : ''}Final ${num(t.final)}, ${num(t.credits)} ${t.credits === 1 ? 'credit' : 'credits'}` : t.status === 'Not submitted' ? '' : esc(t.status)}</span></div>
-    <label class="mark"><span class="vh">Mark for ${esc(b.name)}, ${esc(t.name)}</span>${field(k('mark'), t.mark, 'type="number" min="0" max="200" step="any" inputmode="decimal" enterkeyhint="next"')}</label>
-    <button type="button" class="more" data-more aria-expanded="${shown}" aria-controls="${id}">${shown ? 'Less' : 'More'}</button>
+    <div class="who">${title}<p>${story(t)}${t.note ? `. Note: ${esc(t.note)}` : ''}</p></div>
+    <label class="mark"><span class="vh">Mark for ${esc(b.name)}, ${esc(t.name)}</span>${field(k('mark'), t.mark, 'type="number" min="0" max="200" step="any" inputmode="decimal" enterkeyhint="next" placeholder="Mark"')}</label>
+    <button type="button" data-more aria-expanded="${shown}" aria-controls="${id}"><span>Late or adjust</span>${icon('down')}</button>
     <div class="extra" id="${id}">
-      <label class="full"><span>Handed in (only if late)</span>${field(k('submitted'), t.submitted, 'type="datetime-local" aria-label="Handed in"')}</label>
-      <label class="lateonly n"><span>Late points off</span>${field(k('override'), t.override, `type="number" min="0" max="200" step="any" inputmode="decimal" aria-label="Late points off" placeholder="${t.lateMs ? num(t.autoLate) : 'Auto'}"`)}</label>
-      <label class="n"><span>Adjust (+ or −)</span>${field(k('manual'), t.manual || '', 'type="number" min="-200" max="200" step="any" aria-label="Adjust"')}</label>
-      <label class="full"><span>Note (he sees it)</span>${field(k('note'), t.note, 'maxlength="200" aria-label="Note"')}</label>
-    </div>
-    <div class="res r final">${done ? num(t.final) : ''}</div><div class="res r">${done ? num(t.credits) : `<span class="mute">${t.status === 'Not submitted' ? '' : esc(t.status)}</span>`}</div></div>`;
+      <label class="full">Handed in ${due ? '(blank if on time)' : '(set the due date in Settings first)'}${field(k('submitted'), t.submitted, 'type="datetime-local"')}</label>
+      <label>Adjust mark${field(k('manual'), t.manual || '', 'type="number" min="-200" max="200" step="any" placeholder="+ or −"')}</label>
+      <label class="lateonly">Late points off${field(k('override'), t.override, `type="number" min="0" max="200" step="any" placeholder="${t.lateMs ? num(t.autoLate) : 'Automatic'}"`)}</label>
+      <label class="full">Note on his page${field(k('note'), t.note, 'maxlength="200"')}</label>
+    </div></div>`;
 }
-const book = (first, rows) => `<div class="book"><div class="cap"><span>${first}</span><span class="r">Mark</span><span>Handed in (only if late)</span><span class="r">Late points</span><span class="r">Adjust</span><span>Note (he sees it)</span><span class="r">Final</span><span class="r">Credits</span></div>${rows.join('')}</div>`;
-const picker = (label, page, list, now, css = '') => `<div class="pick ${css}"><span>${label}</span>${list.map(([v, text]) => `<a href="#${page}/${v}" ${v === now ? 'aria-current="true"' : ''}>${text}</a>`).join('')}</div>`;
 
 function marksPage(view) {
-  const people = active(), person = people.find(b => b.id === view);
-  if (person) return show(head(esc(person.name), `<a href="#bochur/${esc(person.id)}">See his page</a>`) + book('Test', person.tests.map(t => row(person, t, esc(t.name)))));
-  const latest = Math.max(1, ...people.flatMap(b => b.tests.filter(t => t.final !== null).map(t => t.n)));
-  markView = view === 'all' ? view : data.tests[view - 1] ? +view : markView || latest;
-  const tests = picker('Test', 'marks', [...data.tests.map(t => [t.n, t.n]), ['all', 'All']], markView);
-  if (markView === 'all') return show(head('Marks', 'Final marks for every test') + tests + `<div class="scroll"><table class="pin"><thead><tr><th class="l">Name</th>${data.tests.map(t => `<th>${t.n}</th>`).join('')}<th>Credits</th></tr></thead><tbody>
-    ${people.map(b => `<tr><td class="l"><a href="#marks/${esc(b.id)}">${esc(b.name)}</a></td>${b.tests.map(t => `<td class="${t.final !== null && t.final < 80 ? 'low' : ''}">${t.final === null ? '' : num(t.final)}</td>`).join('')}<td><b>${num(b.testing)}</b></td></tr>`).join('')}</tbody></table></div>`);
+  const people = active(), latest = Math.max(1, ...people.flatMap(b => b.tests.filter(t => t.final !== null).map(t => t.n)));
+  const person = people.find(b => b.id === view);
+  if (person) {
+    main.innerHTML = head(esc(person.name), 'All his marks', `<a class="btn" href="#bochur/${esc(person.id)}">${icon('left')}His page</a>`)
+      + `<div class="card flush">${person.tests.map(t => row(person, t, `<strong>${esc(t.name)}</strong>`)).join('')}</div>`;
+    return;
+  }
+  markView = data.tests[view - 1] ? +view : markView || latest;
   const t = data.tests[markView - 1], done = people.filter(b => b.tests[markView - 1].final !== null).length;
-  show(head('Marks', `${esc(t.name)}: ${done} of ${people.length} marks in. ${t.due ? `It was due ${esc(when(t.due))}.`.replace('was', new Date(t.due) > new Date() ? 'is' : 'was') : 'It has no due date. <a href="#settings">Set one</a>'}`)
-    + tests + book('Name', people.map(b => row(b, b.tests[markView - 1], link(b)))));
+  main.innerHTML = head('Marks', `${done} of ${people.length} in${t.due ? `. Due ${esc(when(t.due))}` : ''}`)
+    + `<div class="chips" role="group" aria-label="Test">${data.tests.map(x => `<button data-go="marks/${x.n}" aria-pressed="${x === t}">${esc(x.name)}</button>`).join('')}</div>
+    <div class="card flush">${people.map(b => row(b, b.tests[markView - 1], link(b))).join('')}</div>`;
 }
 main.addEventListener('click', e => {
-  const more = e.target.closest('[data-more]');
-  if (!more) return;
-  const r = more.closest('.row'), on = r.classList.toggle('open');
-  more.setAttribute('aria-expanded', on);
-  more.textContent = on ? 'Less' : 'More';
-  if (on) open.add(r.dataset.row); else open.delete(r.dataset.row);
+  const go = e.target.closest('[data-go]'), more = e.target.closest('[data-more]');
+  if (go) location.hash = go.dataset.go;
+  if (more) {
+    const r = more.closest('.row'), on = r.classList.toggle('open');
+    more.setAttribute('aria-expanded', on);
+    if (on) open.add(r.dataset.row); else open.delete(r.dataset.row);
+  }
 });
 main.addEventListener('input', e => {
   if (!e.target.dataset.key?.endsWith('|submitted')) return;
@@ -331,18 +353,21 @@ main.addEventListener('keydown', e => {
 
 function shiurimPage(view) {
   const people = active(), latest = Math.max(1, ...people.flatMap(b => b.shiurim.filter(s => s.done).map(s => s.n)));
-  const cols = [...Array(data.tests.length * 2).keys()].map(i => i + 1);
+  const cols = people[0]?.shiurim.map(s => s.n) || [];
   const box = (b, n) => tick(`shiur|${b.id}|${n}`, b.shiurim[n - 1].done, `${b.name}, Shiur ${n}`);
   if (phone.matches) {
     shiurView = cols.includes(+view) ? +view : shiurView || latest;
-    return show(head('Shiurim', `${people.filter(b => b.shiurim[shiurView - 1].done).length} of ${people.length} did Shiur ${shiurView}. It goes with Test ${Math.ceil(shiurView / 2)}.`, `<button data-all="${shiurView}">Tick everybody</button>`)
-      + picker('Shiur', 'shiurim', cols.map(n => [n, n]), shiurView, 'twenty') + `<div class="ticks">${people.map(b => `<label><span>${esc(b.name)}</span>${box(b, shiurView)}</label>`).join('')}</div>`);
+    main.innerHTML = head('Shiurim', `${people.filter(b => b.shiurim[shiurView - 1].done).length} of ${people.length} did Shiur ${shiurView}. It goes with Test ${Math.ceil(shiurView / 2)}.`)
+      + `<div class="chips" role="group" aria-label="Shiur">${cols.map(n => `<button data-go="shiurim/${n}" aria-pressed="${n === shiurView}">${n}</button>`).join('')}</div>
+      <p style="margin-bottom:.8rem"><button data-all="${shiurView}">Tick everybody</button></p>
+      <div class="card flush ticks">${people.map(b => `<label><span>${esc(b.name)}</span>${box(b, shiurView)}</label>`).join('')}</div>`;
+    return;
   }
   const pair = n => n % 2 ? 'class="pair"' : '';
-  show(head('Shiurim', 'Press a number to tick everybody.') + `<div class="scroll"><table class="grid pin"><thead>
+  main.innerHTML = head('Shiurim', 'Tick each Shiur he did. Press a number to tick everybody.') + `<div class="card flush"><div class="scroll"><table class="grid"><thead>
     <tr><th></th>${data.tests.map(t => `<th colspan="2" class="pair">${esc(t.name)}</th>`).join('')}<th></th></tr>
-    <tr><th>Name</th>${cols.map(n => `<th ${pair(n)}><button data-all="${n}" aria-label="Tick everybody for Shiur ${n}">${n}</button></th>`).join('')}<th>Credits</th></tr></thead><tbody>
-    ${people.map(b => `<tr><td>${link(b)}</td>${cols.map(n => `<td ${pair(n)}><label>${box(b, n)}</label></td>`).join('')}<td><b>${num(b.shiurCredits)}</b></td></tr>`).join('')}</tbody></table></div>`);
+    <tr><th>Shiur</th>${cols.map(n => `<th ${pair(n)}><button data-all="${n}" aria-label="Tick everybody for Shiur ${n}">${n}</button></th>`).join('')}<th>Credits</th></tr></thead><tbody>
+    ${people.map(b => `<tr><td>${link(b)}</td>${cols.map(n => `<td ${pair(n)}><label>${box(b, n)}</label></td>`).join('')}<td>${num(b.shiurCredits)}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 main.addEventListener('click', e => {
   const n = e.target.closest('[data-all]')?.dataset.all;
@@ -352,15 +377,32 @@ main.addEventListener('click', e => {
   boxes.forEach(i => { i.checked = on; track(i); });
 });
 
+/** The same page for the bochur himself and for the administrator. */
+function bochurPage(b) {
+  if (!b) return wait('That name was not found.');
+  const rows = data ? null : mine.board;
+  main.innerHTML = `${data ? '' : `<p style="margin-bottom:.8rem"><a class="btn quiet" href="#home">${icon('left')}All names</a></p>`}
+    <section class="cover"><div class="head" style="margin:0 0 1.4rem"><h1>${esc(b.name)}</h1>${data ? `<a class="btn" style="color:var(--text)" href="#marks/${esc(b.id)}">${icon('marks')}Edit marks</a>` : ''}</div>
+      <p class="muted">Credits${b.rank ? `, number ${b.rank} on the leaderboard` : ''}</p>${total(b)}</section>
+    <section class="card flush"><h2>Tests</h2><ul class="tests"><li class="cap"><span></span><span class="v">Mark</span><span class="v">Credits</span></li>
+      ${b.tests.map(t => t.final === null ? `<li class="none"><span>${esc(t.name)}</span><span class="v" style="grid-column:2/-1">${story(t)}</span></li>`
+        : `<li><div><strong>${esc(t.name)}</strong><p>${[story(t, true), esc(t.note)].filter(Boolean).join('<br>')}</p></div><span class="v">${num(t.final)}</span><span class="v ${t.credits ? 'cr' : 'muted'}">${num(t.credits)}</span></li>`).join('')}</ul></section>
+    <section class="card"><h2>Shiurim</h2><div class="bubbles">${b.shiurim.map(s => `<div ${s.done ? 'class="done"' : ''}><b>${s.n}</b>${s.done ? `+${num(s.credits)}` : '<span aria-label="Not done">–</span>'}</div>`).join('')}</div></section>
+    ${rows ? head('Leaderboard', '', sorter()) + board(rows, b.name) : ''}${data ? '' : rules()}`;
+  if (!data) document.title = `${b.name} · Mivtza Tanya`;
+}
+
 function settingsPage() {
   const s = data.settings, k = f => `settings|||${f}`;
-  show(`${head('Settings')}
-    <h2>Due dates</h2><div class="dues">${data.tests.map(t => `<label>${esc(t.name)}${field(`test||${t.n}|due`, t.due, 'type="datetime-local"')}</label>`).join('')}</div>
-    <h2>Late tests</h2><div class="nums"><label>Points off for each day${field(k('points'), s.points, 'type="number" min="0" max="200" step="any" inputmode="decimal"')}</label>
+  main.innerHTML = `${head('Settings')}
+    <section class="card"><h2>When each test is due</h2><div class="dues">${data.tests.map(t => `<label>${esc(t.name)}${field(`test||${t.n}|due`, t.due, 'type="datetime-local"')}</label>`).join('')}</div></section>
+    <section class="card"><h2>Late tests</h2><div class="pairf">
+      <label>Points off for each day${field(k('points'), s.points, 'type="number" min="0" max="200" step="any" inputmode="decimal"')}</label>
       <label>The most to take off${field(k('max'), s.max, 'type="number" min="0" max="200" step="any" inputmode="decimal" placeholder="No limit"')}</label></div>
-    <p class="mute" style="margin-top:.6rem">Part of a day counts as a whole day.</p>
-    <h2>Leaderboard</h2><label class="check">${tick(k('showBoard'), s.showBoard)}Everybody can see it</label>
-    <h2>This device</h2><p><button id="signout">Sign out</button></p>`);
+      <p class="muted small" style="margin-top:.8rem">Part of a day counts as a whole day.</p></section>
+    <section class="card"><label class="switch">Show the leaderboard on the bochurim's pages${tick(k('showBoard'), s.showBoard)}</label></section>
+    ${rules()}
+    <p><button id="signout">Sign out on this device</button></p>`;
   $('#signout').onclick = () => {
     if (Object.keys(pending).length) return say('Save or undo your changes first.');
     forget();
