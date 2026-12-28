@@ -30,7 +30,7 @@ test('a perfect record earns 145 + 55', () => {
   const { save, mark } = start(['A']);
   const all = Array.from({ length: 10 }, (_, i) => mark('B001', i + 1, { mark: 105 }));
   const b = save(...all, ...Array.from({ length: 20 }, (_, i) => ({ type: 'shiur', id: 'B001', shiur: i + 1, done: true }))).bochurim[0];
-  assert.deepEqual([b.testing, b.shiurCredits, b.combined, b.projected], [145, 55, 200, 200]);
+  assert.deepEqual([b.testing, b.shiurCredits, b.combined], [145, 55, 200]);
 });
 
 test('final mark: late, adjustment, Shiurim bonus, limits', () => {

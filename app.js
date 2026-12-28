@@ -224,9 +224,8 @@ function dashboard() {
     <div class="tiles">
       ${tile('Bochurim', s.count)}${tile('Total credits', num(s.combined))}${tile('Testing credits', num(s.testing))}${tile('Shiurim credits', num(s.shiurim))}
       ${tile('Average per bochur', num(s.average))}${tile('Highest total', num(s.highest))}${tile('Tests completed', s.testRate + '%')}${tile('Shiurim completed', s.shiurRate + '%')}
-      ${tile('Late tests', s.late)}${tile('Projected total', num(s.projected))}
+      ${tile('Late tests', s.late)}
     </div>
-    <p class="muted small">Projected total assumes that every bochur completes everything whose deadline has not passed, with his average mark so far (100 if he has no marks yet).</p>
     <div class="card"><h2>Completion by test</h2><div class="scroll"><table><thead><tr><th>Test</th><th colspan="2">Tests completed</th><th colspan="2">Shiurim completed</th></tr></thead><tbody>
       ${s.perTest.map(t => `<tr><td>${esc(t.name)}</td>${[['t', t.tests], ['s', t.shiurim]].map(([c, v]) => `<td class="n">${v}%</td><td><div class="meter"><div class="${c}" style="width:${v}%"></div></div></td>`).join('')}</tr>`).join('')}
     </tbody></table></div></div>`;
@@ -340,7 +339,7 @@ function bochurimPage() {
 }
 
 function breakdown(b) {
-  return `<div class="tiles">${[['Combined credits', b.combined], ['Testing credits', b.testing], ['Shiurim credits', b.shiurCredits], ['Projected total', b.projected]].map(([l, v]) => `<div class="tile"><span>${l}</span><b>${num(v)}</b></div>`).join('')}${b.rank ? `<div class="tile"><span>Rank</span><b>${b.rank}</b></div>` : ''}</div>
+  return `<div class="tiles">${[['Combined credits', b.combined], ['Testing credits', b.testing], ['Shiurim credits', b.shiurCredits]].map(([l, v]) => `<div class="tile"><span>${l}</span><b>${num(v)}</b></div>`).join('')}${b.rank ? `<div class="tile"><span>Rank</span><b>${b.rank}</b></div>` : ''}</div>
     <div class="card scroll"><h2>Tests</h2><table><thead><tr><th>Test</th><th>Status</th><th>Submitted</th><th class="n">Mark</th><th class="n">Late</th><th class="n">Adjusted</th><th class="n">Shiurim</th><th class="n">Final</th><th class="n">Credits</th></tr></thead><tbody>
     ${b.tests.map(t => `<tr><td>${esc(t.name)}</td><td>${esc(t.status)}${t.lateText ? `<br><span class="small muted">${esc(t.lateText)}</span>` : ''}</td><td>${esc(when(t.submitted)) || '–'}</td>${t.final === null ? '<td class="n">–</td>'.repeat(6) : `<td class="n">${num(t.mark)}</td><td class="n">${t.late ? '−' + num(t.late) : 0}</td><td class="n">${t.manual ? signed(t.manual).replace(' ', '') : 0}</td><td class="n">+${t.bonus}</td><td class="n"><b>${num(t.final)}</b></td><td class="n"><b>${num(t.credits)}</b></td>`}</tr>`).join('')}</tbody>
     <tfoot><tr><td colspan="8">Total testing credits</td><td class="n">${num(b.testing)}</td></tr></tfoot></table></div>

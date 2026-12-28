@@ -60,7 +60,7 @@ function computeBochur(b, data, now) {
   var marks = data.marks[b.id] || {};
   var attended = data.shiurim[b.id] || [];
   var warnings = [];
-  var completed = 0, late = 0, testing = 0, finals = 0;
+  var completed = 0, late = 0, testing = 0;
 
   var tests = data.tests.map(function (t) {
     var r = marks[t.n] || {};
@@ -103,7 +103,6 @@ function computeBochur(b, data, now) {
     completed++;
     out.place = completed;
     testing += out.credits;
-    finals += out.final;
     return out;
   });
 
@@ -115,25 +114,12 @@ function computeBochur(b, data, now) {
     shiurim.push({ n: i + 1, test: Math.floor(i / 2) + 1, done: yes, place: yes ? done : null, credits: credits });
   }
 
-  // Projection: everything whose deadline has not passed gets completed, with tests
-  // at his average final mark so far (100 if he has none yet).
-  var likely = startingCredits(completed ? finals / completed : 100);
-  var place = 0, projTesting = 0, projDone = 0, projShiurim = 0;
-  tests.forEach(function (t) {
-    var open = t.due === null || t.due >= now;
-    if (t.final !== null) { projTesting += t.credits; place++; }
-    else if (open || t.submitted) { projTesting += likely ? likely + place : 0; place++; }
-    [t.n * 2 - 2, t.n * 2 - 1].forEach(function (k) {
-      if (shiurim[k].done || open) projShiurim += shiurCredits(++projDone);
-    });
-  });
-
   return {
     id: b.id, name: b.name, number: b.number, active: b.active,
     tests: tests, shiurim: shiurim, warnings: warnings,
     testsDone: completed, shiurimDone: done, lateCount: late,
     testing: round2(testing), shiurCredits: round2(shiurTotal), combined: round2(testing + shiurTotal),
-    projected: round2(projTesting + projShiurim), rank: null
+    rank: null
   };
 }
 
@@ -153,7 +139,6 @@ function compute(data, now) {
       testing: sum(function (b) { return b.testing; }),
       shiurim: sum(function (b) { return b.shiurCredits; }),
       combined: sum(function (b) { return b.combined; }),
-      projected: sum(function (b) { return b.projected; }),
       average: n ? round2(sum(function (b) { return b.combined; }) / n) : 0,
       highest: n ? Math.max.apply(null, active.map(function (b) { return b.combined; })) : 0,
       late: sum(function (b) { return b.lateCount; }),
