@@ -3,18 +3,35 @@ const $ = s => document.querySelector(s);
 const main = $('#main');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = n => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
-const when = s => s ? new Date(s).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const signed = n => (n < 0 ? '− ' : '+ ') + num(Math.abs(n));
+const credits = n => `${num(n)} ${n === 1 ? 'credit' : 'credits'}`;
+const when = s => s ? new Date(s).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+const ICONS = {
+  home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  leaderboard: '<path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2"/><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2"/><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3"/><path d="M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3"/>',
+  marks: '<path d="M13 21h8"/><path d="m15 5 4 4"/><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+  shiurim: '<path d="M12 5v16"/><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/>',
+  settings: '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  right: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  left: '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>'
+};
+
+const PAGES = { home: ['Home', homePage], leaderboard: ['Leaderboard', leaderboardPage], marks: ['Marks', marksPage], shiurim: ['Shiurim', shiurimPage], settings: ['Settings', settingsPage] };
+const phone = matchMedia('(max-width: 860px)');
 
 let token = localStorage.getItem('tanya-token');
-let code = sessionStorage.getItem('tanya-code');
-let data = null;      // everything, for the administrator
-let mine = null;      // one bochur's own page
-let pending = {};     // unsaved changes, by key
-let sort = 'combined';
-let markView = 't1';
+let data = null;       // everything, for the administrator
+let names = null;      // the list on the front page
+let mine = null;       // the page of the bochur who was picked
+let failed = '';       // why the page could not load
+let expired = false;   // signed out by the Sheet, so ask for the password
 let busy = false;
-
-const PAGES = { dashboard: ['Dashboard', dashboard], leaderboard: ['Leaderboard', leaderboardPage], marks: ['Marks', marksPage], shiurim: ['Shiurim', shiurimPage], bochurim: ['Bochurim', bochurimPage], settings: ['Settings', settingsPage], help: ['Help', helpPage] };
+let sort = 'combined';
+let markView = null, shiurView = null;
+const open = new Set();                    // rows with their details showing
+let pending = JSON.parse(localStorage.getItem('tanya-unsaved') || '{}'); // unsaved changes, kept on this device
 
 /* ---------- talking to the Sheet ---------- */
 
@@ -24,393 +41,376 @@ async function api(action, body) {
     // text/plain avoids a browser pre-check that Apps Script cannot answer.
     response = await fetch(window.TANYA_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, ...body }) });
   } catch {
-    throw new Error('Could not reach the Google Sheet. Check your internet connection and try again.');
+    throw new Error('Could not reach the Google Sheet. Check your internet connection.');
   }
-  try { out = JSON.parse(await response.text()); } catch {
-    throw new Error('The Google Sheet did not answer properly. The script may need to be deployed again with access set to "Anyone".');
-  }
-  if (!out.ok) {
-    if (out.signedOut) { token = null; localStorage.removeItem('tanya-token'); }
-    throw Object.assign(new Error(out.error), { signedOut: out.signedOut });
-  }
+  try { out = JSON.parse(await response.text()); } catch { throw new Error('The Google Sheet did not answer. Try again in a moment.'); }
+  if (!out.ok) throw Object.assign(new Error(out.error), { signedOut: out.signedOut });
   return out;
 }
 
 let messageTimer;
-function say(text, stay) {
+function say(text) {
   clearTimeout(messageTimer);
   $('#message').textContent = text;
-  if (!stay) messageTimer = setTimeout(() => { $('#message').textContent = ''; }, 6000);
+  messageTimer = setTimeout(() => { $('#message').textContent = ''; }, text.length > 30 ? 7000 : 2500);
 }
 
-async function working(text, job) {
-  if (busy) return;
+/** Runs one job at a time, with the bar at the top moving. Returns whether it worked. */
+async function working(job) {
+  if (busy) return false;
   busy = true;
-  document.querySelectorAll('button').forEach(b => { b.disabled = true; });
   main.inert = true;
-  say(text, true);
-  try { await job(); } catch (e) {
-    say(e.message);
-    if (e.signedOut && !Object.keys(pending).length) render();
-    else if (e.signedOut) say('Your sign-in ran out. Sign in again in the box at the top; your unsaved changes are still here.', true), askAgain();
+  $('#progress').hidden = false;
+  $('#save').disabled = $('#discard').disabled = true;
+  try { await job(); return true; } catch (e) {
+    if (e.signedOut && token) { forget(); expired = true; render(); say('Please sign in again.'); }
+    else return e.message;
   } finally {
     busy = false;
     main.inert = false;
-    document.querySelectorAll('button').forEach(b => { b.disabled = false; });
+    $('#progress').hidden = true;
+    $('#save').disabled = $('#discard').disabled = false;
   }
 }
 
-async function save(changes, done) {
-  await working('Saving…', async () => {
-    data = (await api('save', { token, changes })).data;
-    pending = {};
-    render();
-    say(done || 'Saved.');
-  });
+/** Loads what a page needs, then shows it. */
+async function load(job) {
+  failed = '';
+  const result = await working(job);
+  if (typeof result === 'string') failed = result;
+  render();
+}
+
+function forget() {
+  token = data = null;
+  localStorage.removeItem('tanya-token');
 }
 
 /* ---------- unsaved changes ---------- */
 
-function track(el) {
-  const original = el.dataset.was;
-  const value = el.type === 'checkbox' ? String(el.checked) : el.value;
-  const changed = value !== original;
-  el.classList.toggle('changed', changed);
-  if (changed) pending[el.dataset.key] = el.type === 'checkbox' ? el.checked : el.value;
-  else delete pending[el.dataset.key];
-  showSave();
+function keep() {
+  if (Object.keys(pending).length) localStorage.setItem('tanya-unsaved', JSON.stringify(pending));
+  else localStorage.removeItem('tanya-unsaved');
+  const n = data ? Object.keys(pending).length : 0;
+  $('#savebar').hidden = !n;
+  $('#savecount').textContent = n + (n === 1 ? ' change' : ' changes');
 }
 
-function showSave() {
-  const n = Object.keys(pending).length;
-  $('#savebar').hidden = !n;
-  $('#savecount').textContent = n + (n === 1 ? ' unsaved change' : ' unsaved changes');
+function track(el) {
+  const value = el.type === 'checkbox' ? el.checked : el.value;
+  const changed = String(value) !== el.dataset.was;
+  el.classList.toggle('changed', changed);
+  el.classList.toggle('wrong', !el.validity.valid);
+  if (changed && el.validity.valid) pending[el.dataset.key] = value;
+  else delete pending[el.dataset.key];
+  keep();
 }
 
 /** Turns "mark|B001|3|manual" style keys into the changes the script expects. */
 function changesFrom(p) {
   const groups = {};
   for (const [key, value] of Object.entries(p)) {
-    const [type, id, n, field] = key.split('|');
-    const g = type + '|' + id + '|' + n;
-    if (type === 'mark') (groups[g] ??= { type, id, test: +n, fields: {} }).fields[field] = value;
+    const [type, id, n, name] = key.split('|');
+    const g = [type, id, n].join('|');
     if (type === 'shiur') groups[g] = { type, id, shiur: +n, done: value };
-    if (type === 'test') (groups[g] ??= { type, test: +n, fields: {} }).fields[field] = value;
-    if (type === 'settings') (groups[g] ??= { type, fields: {} }).fields[field] = value;
-    if (type === 'bochur') (groups[g] ??= { type, id, fields: {} }).fields[field] = value;
+    else (groups[g] ??= { type, id, test: +n, fields: {} }).fields[name] = value;
   }
   return Object.values(groups);
 }
 
-const mayLeave = () => !Object.keys(pending).length || confirm('Leave without saving your changes?');
-addEventListener('beforeunload', e => { if (Object.keys(pending).length) e.preventDefault(); });
-$('#save').onclick = () => {
-  const invalid = main.querySelector('.changed:invalid');
-  if (invalid) return invalid.reportValidity();
-  save(changesFrom(pending));
+$('#save').onclick = async () => {
+  const wrong = main.querySelector('.wrong');
+  if (wrong) return wrong.reportValidity();
+  const result = await working(async () => {
+    data = (await api('save', { token, changes: changesFrom(pending) })).data;
+    pending = {};
+    render();
+    say('Saved');
+  });
+  if (typeof result === 'string') say(result);
 };
 $('#discard').onclick = () => { pending = {}; render(); };
 
-/** An input that remembers what it started as. */
+/** What a field should show: the unsaved change if there is one, or what is in the Sheet. */
+function current(key, value) {
+  if (String(pending[key]) === String(value)) delete pending[key];
+  return key in pending ? pending[key] : value;
+}
 function field(key, value, attrs = '') {
-  return `<input data-key="${esc(key)}" data-was="${esc(value ?? '')}" value="${esc(value ?? '')}" ${attrs}>`;
+  value = String(value ?? '');
+  const now = current(key, value);
+  return `<input data-key="${esc(key)}" data-was="${esc(value)}" value="${esc(now)}" ${now === value ? '' : 'class="changed"'} ${attrs}>`;
 }
 function tick(key, on, label) {
-  return `<input type="checkbox" data-key="${esc(key)}" data-was="${!!on}" ${on ? 'checked' : ''} ${label ? `aria-label="${esc(label)}"` : ''}>`;
+  const now = current(key, !!on);
+  return `<input type="checkbox" data-key="${esc(key)}" data-was="${!!on}" ${now ? 'checked' : ''} ${now === !!on ? '' : 'class="changed"'} ${label ? `aria-label="${esc(label)}"` : ''}>`;
 }
 main.addEventListener('input', e => { if (e.target.dataset.key) track(e.target); });
 
-/* ---------- pages ---------- */
+/* ---------- moving around ---------- */
 
-const active = () => data.bochurim.filter(b => b.active).sort((a, b) => a.name.localeCompare(b.name));
-const personLink = b => `<a href="#bochur/${esc(b.id)}">${esc(b.name)}</a>`;
+const lastName = b => b.name.split(' ').at(-1);
+const byName = (a, b) => lastName(a).localeCompare(lastName(b)) || a.name.localeCompare(b.name);
+const active = () => data.bochurim.filter(b => b.active).sort(byName);
+const link = b => `<a href="#bochur/${esc(b.id)}">${esc(b.name)}</a>`;
 
-let lastHash = location.hash;
-addEventListener('hashchange', () => {
-  if (location.hash === lastHash) return;
-  if (!mayLeave()) { history.replaceState(null, '', lastHash || '#dashboard'); return; }
-  pending = {};
-  lastHash = location.hash;
-  render();
-  scrollTo(0, 0);
-});
+addEventListener('hashchange', () => { failed = ''; render(); scrollTo(0, 0); });
+phone.addEventListener('change', () => render());
 
 function render() {
-  showSave();
-  const signedIn = !!(data && token) || !!mine;
-  $('#signout').hidden = !signedIn;
-  $('#nav').hidden = !(data && token);
-  if (!window.TANYA_API) return notConnected();
-  if (mine) return minePage();
-  if (!token || !data) return signInPage();
   const [page, id] = location.hash.slice(1).split('/');
-  const name = PAGES[page] || page === 'bochur' ? page : 'dashboard';
-  $('#nav').innerHTML = Object.entries(PAGES).map(([k, [label]]) => `<a href="#${k}" ${k === (name === 'bochur' ? 'bochurim' : name) ? 'aria-current="page"' : ''}>${label}</a>`).join('');
-  if (name === 'bochur') return bochurPage(id);
-  PAGES[name][1]();
+  const admin = !!(data && token);
+  document.body.classList.toggle('admin', admin);
+  document.title = 'Mivtza Tanya';
+  $('#nav').hidden = !admin;
+  $('#top').hidden = false;
+  if (!window.TANYA_API) return wait('The website is not connected to a Google Sheet yet. See the README.');
+  if (admin) {
+    const name = PAGES[page] || page === 'bochur' ? page : 'home';
+    $('#nav').innerHTML = Object.entries(PAGES).map(([k, [label]]) => `<a href="#${k}" ${k === (name === 'bochur' ? 'leaderboard' : name) ? 'aria-current="page"' : ''}>${icon(k)}${label}</a>`).join('');
+    if (name === 'bochur') bochurPage(data.bochurim.find(b => b.id === id));
+    else PAGES[name][1](id);
+    main.querySelector('.chips [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  } else if (token) {
+    if (failed) wait(failed, loadData); else { wait(); if (!busy) loadData(); }
+  } else if (expired || page === 'admin' || PAGES[page] && page !== 'home') signInPage();
+  else if (page === 'bochur') {
+    if (mine?.bochur.id === id) bochurPage(mine.bochur);
+    else if (failed) wait(failed, () => load(() => openMine(id)));
+    else { wait(); if (!busy) load(() => openMine(id)); }
+  } else if (names) frontPage();
+  else if (failed) wait(failed, () => load(loadNames));
+  else { wait(); if (!busy) load(loadNames); }
+  keep();
 }
 
-function notConnected() {
-  main.innerHTML = `<div class="card narrow"><h1>Not connected yet</h1><p>The website is ready, but it does not know which Google Sheet to use. Follow the setup steps in the project's README, then add the web app URL to <code>config.js</code>.</p></div>`;
+const loadData = () => load(async () => { data = (await api('load', { token })).data; });
+const loadNames = async () => { names = (await api('names')).names; };
+const openMine = async id => { mine = null; mine = (await api('profile', { id })).profile; };
+
+function wait(problem, again) {
+  main.innerHTML = `<div class="wait"><span lang="he" dir="rtl">מבצע תניא</span><p>${problem ? esc(problem) : 'Loading…'}</p>${again ? '<button class="primary">Try again</button>' : ''}</div>`;
+  if (again) main.querySelector('button').onclick = () => { failed = ''; again(); };
+}
+
+/* ---------- front page and signing in ---------- */
+
+function frontPage() {
+  $('#top').hidden = true;
+  const name = n => { const at = n.lastIndexOf(' ') + 1; return `${esc(n.slice(0, at))}<b>${esc(n.slice(at))}</b>`; };
+  main.innerHTML = `<div class="cover title"><h1 lang="he" dir="rtl">מבצע תניא</h1><p>Mivtza Tanya</p></div>
+    <h2>Choose your name</h2>
+    <ul class="names">${[...names].sort(byName).map(b => `<li><a href="#bochur/${esc(b.id)}"><span>${name(b.name)}</span>${icon('right')}</a></li>`).join('')}</ul>
+    <p class="foot"><a href="#admin">Administrator</a></p>`;
 }
 
 function signInPage() {
-  main.innerHTML = `
-    <form class="card narrow" id="codeform"><h1>See my credits</h1>
-      <label>Personal code<input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
-      <div class="actions"><button class="primary">Show my credits</button></div></form>
-    <form class="card narrow" id="adminform"><h2>Administrator</h2>
-      <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
-      <div class="actions"><button>Sign in</button></div></form>`;
-  $('#codeform').onsubmit = e => { e.preventDefault(); openMine(e.target.code.value); };
-  $('#adminform').onsubmit = e => { e.preventDefault(); signIn(e.target.password.value); };
-}
-
-const signIn = password => working('Signing in…', async () => {
-  token = (await api('login', { password })).token;
-  localStorage.setItem('tanya-token', token);
-  await loadData();
-});
-
-/** Signs in again without losing what was typed. */
-function askAgain() {
-  if ($('#again')) return;
-  main.insertAdjacentHTML('afterbegin', `<form class="card notice" id="again"><label>Administrator password<input name="password" type="password" required autocomplete="current-password"></label><div class="actions"><button class="primary">Sign in and save</button></div></form>`);
-  $('#again').onsubmit = async e => {
+  main.innerHTML = `<form class="card narrow" id="signin"><h2>Administrator</h2>
+    <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+    <button class="primary">Sign in</button></form><p class="foot"><a href="#home" id="back">Back to the names</a></p>`;
+  $('#back').onclick = () => { expired = false; };
+  $('#signin').onsubmit = async e => {
     e.preventDefault();
     const password = e.target.password.value;
-    let ok = false;
-    await working('Signing in…', async () => {
+    const result = await working(async () => {
       token = (await api('login', { password })).token;
       localStorage.setItem('tanya-token', token);
-      ok = true;
     });
-    if (ok) save(changesFrom(pending));
+    if (typeof result === 'string') return say(result);
+    expired = false;
+    if (location.hash === '#admin') history.replaceState(null, '', '#home');
+    loadData();
   };
-  scrollTo(0, 0);
 }
 
-async function loadData() {
-  data = (await api('load', { token })).data;
-  render();
-  say('');
+/* ---------- pieces used on several pages ---------- */
+
+const head = (title, under = '', side = '') => `<div class="head"><div><h1>${title}</h1>${under ? `<p>${under}</p>` : ''}</div>${side}</div>`;
+
+/** The two parts of a total, drawn to scale. */
+function parts(b, of = b.combined) {
+  const part = (c, v) => v ? `<i class="${c}" style="width:${v / of * 100}%"></i>` : '';
+  return of ? part('t', b.testing) + part('s', b.shiurCredits) : '';
+}
+const total = b => `<p class="big">${num(b.combined)}</p><div class="split" aria-hidden="true">${parts(b)}</div>
+  <div class="key"><span class="t">Tests <b>${num(b.testing)}</b></span><span class="s">Shiurim <b>${num(b.shiurCredits)}</b></span></div>`;
+const rank = n => `<span class="rank r${n}">${n}</span>`;
+
+function board(rows, me) {
+  const list = [...rows].sort((a, b) => b[sort] - a[sort] || a.rank - b.rank || byName(a, b));
+  const top = Math.max(...list.map(b => b.combined), 1);
+  const bar = b => `<div class="bar" aria-hidden="true">${parts(b, top)}</div>`;
+  return `<div class="card flush"><table class="board"><thead><tr><th><span class="vh">Rank</span></th><th>Name</th><th class="bars wide"><span class="vh">Chart</span></th><th class="n wide t2">Tests</th><th class="n wide s2">Shiurim</th><th class="n">Total</th></tr></thead><tbody>
+    ${list.map(b => `<tr ${b.name === me ? 'class="me"' : ''}><td>${rank(b.rank)}</td><td>${b.id ? link(b) : `<span class="name">${esc(b.name)}</span>`}<div class="phone">${bar(b)}<span class="small muted key"><span class="t">Tests <b>${num(b.testing)}</b></span><span class="s">Shiurim <b>${num(b.shiurCredits)}</b></span></span></div></td><td class="bars wide">${bar(b)}</td><td class="n wide">${num(b.testing)}</td><td class="n wide">${num(b.shiurCredits)}</td><td class="n"><span class="total">${num(b.combined)}</span></td></tr>`).join('')}</tbody></table></div>`;
+}
+const sorter = () => `<div class="seg" role="group" aria-label="Sort by">${[['combined', 'Total'], ['testing', 'Tests'], ['shiurCredits', 'Shiurim']].map(([k, l]) => `<button data-sort="${k}" aria-pressed="${k === sort}">${l}</button>`).join('')}</div>`;
+
+/** How a test's final mark and credits came out, in one line. Short leaves out the results themselves. */
+function story(t, short) {
+  if (t.final === null) return t.status === 'Not submitted' ? 'No mark yet' : esc(t.status);
+  const sum = [num(t.mark)];
+  if (t.late) sum.push(`− ${num(t.late)} late`);
+  if (t.manual) sum.push(`${signed(t.manual)} adjustment`);
+  if (t.bonus) sum.push(`+ ${num(t.bonus)} Shiurim`);
+  const line = [], capped = t.mark - t.late + t.manual + t.bonus > 100;
+  if (sum.length > 1 || capped) line.push(sum.join(' ') + (capped ? ', the most is <b>100</b>' : short ? '' : ` = <b>${num(t.final)}</b>`));
+  if (!t.credits) line.push(short ? 'Below 80' : 'Below 80, <b>0 credits</b>');
+  else if (t.place > 1) line.push(`${num(t.start)} + ${t.place - 1} for earlier tests` + (short ? '' : ` = <b>${credits(t.credits)}</b>`));
+  else if (!short) line.push(`<b>${credits(t.credits)}</b>`);
+  return line.join('. ');
 }
 
-const openMine = value => working('Loading…', async () => {
-  mine = (await api('profile', { code: value })).profile;
-  code = value;
-  sessionStorage.setItem('tanya-code', code);
-  render();
-  say('');
+function rules() {
+  return `<div class="card"><h2>How credits work</h2><dl class="rules">
+    <div><dt>Tests</dt><dd>80 to 89 earns 7, 90 to 99 earns 8.5, and 100 earns 10. Each test done before it adds 1 more.</dd></div>
+    <div><dt>Below 80</dt><dd>No credits, but it still counts as a test done, so the next ones are worth more. A missed test does not.</dd></div>
+    <div><dt>Shiurim</dt><dd>The first earns 0.85, and each one after earns 0.2 more. All 20 earn 55.</dd></div>
+    <div><dt>Shiurim help your mark</dt><dd>Each test has two Shiurim. Every one you do adds 5 points to that test, up to 100.</dd></div></dl></div>`;
+}
+
+/* ---------- pages ---------- */
+
+function homePage() {
+  const s = data.summary, people = active(), all = people.length;
+  const count = f => people.reduce((n, b) => n + f(b), 0);
+  const ranked = [...people].sort((a, b) => a.rank - b.rank || byName(a, b)), top = ranked.slice(0, 5);
+  const tied = ranked.slice(5).filter(b => b.rank === top.at(-1).rank).length;
+  const problems = data.problems.map(esc).concat(people.flatMap(b => b.warnings.map(w => `${link(b)}: ${esc(w)}`)));
+  const meter = (c, n, of, what) => `<span class="${c}"><span class="small"><b style="display:inline">${n}</b> of ${of} ${what}</span><span class="meter" style="display:block"><i style="width:${of ? n / of * 100 : 0}%"></i></span></span>`;
+  main.innerHTML = `${head('Home')}
+    <div class="two"><section class="cover sum"><p class="muted">Credits earned so far</p>${total({ combined: s.combined, testing: s.testing, shiurCredits: s.shiurim })}</section>
+      <section class="card"><h2>In the lead</h2><ol class="lead">${top.map(b => `<li>${rank(b.rank)}${link(b)}<b>${num(b.combined)}</b></li>`).join('')}</ol>
+      <a class="more-link" href="#leaderboard">${tied ? `${tied} more tied, see everybody` : 'See everybody'} ${icon('right')}</a></section></div>
+    <section class="card stats">
+      <div><b>${num(s.average)}</b><small>Average per bochur</small></div>
+      <div><b>${count(b => b.testsDone)} <small>of ${all * data.tests.length}</small></b><small>Tests done</small></div>
+      <div><b>${count(b => b.shiurimDone)} <small>of ${all * data.tests.length * 2}</small></b><small>Shiurim done</small></div>
+      <div><b>${s.late}</b><small>Late tests</small></div></section>
+    ${problems.length ? `<section class="card"><h2>Typed wrong in the Sheet</h2>${problems.map(p => `<p>${p}</p>`).join('')}</section>` : ''}
+    <section class="card flush steps"><h2>Test by test</h2>${data.tests.map((t, i) => `<a href="#marks/${t.n}"><span><b>${esc(t.name)}</b><span class="small muted">${t.due ? esc(when(t.due)) : ''}</span></span>
+      ${meter('t', count(b => b.tests[i].final !== null), all, 'marks')}${meter('s', count(b => b.shiurim[2 * i].done + b.shiurim[2 * i + 1].done), all * 2, 'Shiurim')}</a>`).join('')}</section>`;
+}
+
+function leaderboardPage() { main.innerHTML = head('Leaderboard', '', sorter()) + board(active()); }
+main.addEventListener('click', e => {
+  const b = e.target.closest('[data-sort]');
+  if (!b) return;
+  sort = b.dataset.sort; render(); main.querySelector(`[data-sort=${sort}]`).focus();
 });
 
-$('#signout').onclick = () => {
-  if (!mayLeave()) return;
-  localStorage.removeItem('tanya-token');
-  sessionStorage.removeItem('tanya-code');
-  token = code = data = mine = null;
-  pending = {};
-  history.replaceState(null, '', location.pathname);
-  lastHash = '';
-  render();
-};
-
-function dashboard() {
-  const s = data.summary;
-  const tile = (label, value) => `<div class="tile"><span>${label}</span><b>${value}</b></div>`;
-  const warnings = data.problems.map(esc).concat(data.bochurim.filter(b => b.active).flatMap(b => b.warnings.map(w => `${personLink(b)}: ${esc(w)}`)));
-  main.innerHTML = `<h1>Dashboard</h1>
-    ${warnings.length ? `<div class="card notice"><h2>Please check</h2><ul>${warnings.slice(0, 12).map(w => `<li>${w}</li>`).join('')}</ul>${warnings.length > 12 ? `<p>And ${warnings.length - 12} more.</p>` : ''}</div>` : ''}
-    <div class="tiles">
-      ${tile('Bochurim', s.count)}${tile('Total credits', num(s.combined))}${tile('Testing credits', num(s.testing))}${tile('Shiurim credits', num(s.shiurim))}
-      ${tile('Average per bochur', num(s.average))}${tile('Highest total', num(s.highest))}${tile('Tests completed', s.testRate + '%')}${tile('Shiurim completed', s.shiurRate + '%')}
-      ${tile('Late tests', s.late)}
-    </div>
-    <div class="card"><h2>Completion by test</h2><div class="scroll"><table><thead><tr><th>Test</th><th colspan="2">Tests completed</th><th colspan="2">Shiurim completed</th></tr></thead><tbody>
-      ${s.perTest.map(t => `<tr><td>${esc(t.name)}</td>${[['t', t.tests], ['s', t.shiurim]].map(([c, v]) => `<td class="n">${v}%</td><td><div class="meter"><div class="${c}" style="width:${v}%"></div></div></td>`).join('')}</tr>`).join('')}
-    </tbody></table></div></div>`;
+/** One bochur and one test: his mark, with everything else tucked away until it is needed. */
+function row(b, t, title) {
+  const k = f => `mark|${b.id}|${t.n}|${f}`, due = data.tests[t.n - 1].due || '', id = `x${b.id}-${t.n}`;
+  const submitted = current(k('submitted'), t.submitted || '');
+  const shown = open.has(id) || ['submitted', 'manual', 'override', 'note'].some(f => k(f) in pending);
+  const late = due && submitted > due || t.override !== null || k('override') in pending;
+  return `<div class="row ${shown ? 'open' : ''} ${late ? 'late' : ''}" data-row="${id}" data-due="${due}">
+    <div class="who">${title}<p>${story(t)}${t.note ? `. Note: ${esc(t.note)}` : ''}</p></div>
+    <label class="mark"><span class="vh">Mark for ${esc(b.name)}, ${esc(t.name)}</span>${field(k('mark'), t.mark, 'type="number" min="0" max="200" step="any" inputmode="decimal" enterkeyhint="next" placeholder="Mark"')}</label>
+    <button type="button" data-more aria-expanded="${shown}" aria-controls="${id}"><span>Late or adjust</span>${icon('down')}</button>
+    <div class="extra" id="${id}">
+      <label class="full">Handed in ${due ? '(blank if on time)' : '(set the due date in Settings first)'}${field(k('submitted'), t.submitted, 'type="datetime-local"')}</label>
+      <label>Adjust mark${field(k('manual'), t.manual || '', 'type="number" min="-200" max="200" step="any" placeholder="+ or −"')}</label>
+      <label class="lateonly">Late points off${field(k('override'), t.override, `type="number" min="0" max="200" step="any" placeholder="${t.lateMs ? num(t.autoLate) : 'Automatic'}"`)}</label>
+      <label class="full">Note on his page${field(k('note'), t.note, 'maxlength="200"')}</label>
+    </div></div>`;
 }
 
-function board(rows) {
-  if (!rows.length) return '<div class="card">No bochurim yet.</div>';
-  const list = [...rows].sort((a, b) => b[sort] - a[sort] || a.rank - b.rank || a.name.localeCompare(b.name));
-  const top = Math.max(...list.map(b => b.combined), 1);
-  const step = [1, 2, 5, 10, 20, 25, 50].find(x => top / x <= 5) || 100;
-  const max = Math.ceil(top / step) * step;
-  const ticks = Array.from({ length: max / step + 1 }, (_, i) => i * step);
-  const segments = b => (b.testing ? `<div class="t" style="flex:${b.testing} 1 0"></div>` : '') + (b.shiurCredits ? `<div class="s" style="flex:${b.shiurCredits} 1 0"></div>` : '');
-  const bar = b => `<div class="who">${esc(b.name)}</div><div class="plot" style="--step:${step / max * 100}%" tabindex="0" role="img" aria-label="${esc(b.name)}: ${num(b.testing)} testing, ${num(b.shiurCredits)} Shiurim, ${num(b.combined)} combined" data-tip="${esc(b.name)}\nTesting: ${num(b.testing)}\nShiurim: ${num(b.shiurCredits)}\nCombined: ${num(b.combined)}"><div class="stack" style="width:${b.combined / max * 100}%">${segments(b)}</div><b>${num(b.combined)}</b></div>`;
-  return `<div class="card"><label style="max-width:240px;margin-bottom:1rem">Sort by<select id="sort"><option value="combined">Combined credits</option><option value="testing">Testing credits</option><option value="shiurCredits">Shiurim credits</option></select></label>
-    <div class="legend"><span><i class="t"></i>Testing credits</span><span><i class="s"></i>Shiurim credits</span></div>
-    <div class="chart">${list.map(bar).join('')}<div></div><div class="axis">${ticks.map(t => `<span style="left:${t / max * 100}%">${t}</span>`).join('')}</div></div></div>
-    <div class="card scroll"><table><thead><tr><th class="n">Rank</th><th>Name</th><th class="n">Testing</th><th class="n">Shiurim</th><th class="n">Combined</th></tr></thead><tbody>
-    ${list.map(b => `<tr><td class="n">${b.rank}</td><td>${b.id ? personLink(b) : esc(b.name)}</td><td class="n">${num(b.testing)}</td><td class="n">${num(b.shiurCredits)}</td><td class="n"><b>${num(b.combined)}</b></td></tr>`).join('')}</tbody></table>
-    <p class="muted small" style="margin:.7rem 0 0">Rank is always by combined credits. Bochurim with equal totals share a rank.</p></div>`;
-}
-function wireBoard() {
-  const s = $('#sort');
-  if (s) { s.value = sort; s.onchange = () => { sort = s.value; render(); $('#sort').focus(); }; }
-}
-function leaderboardPage() { main.innerHTML = `<h1>Leaderboard</h1>${board(active())}`; wireBoard(); }
-
-const signed = n => (n < 0 ? '− ' : '+ ') + num(Math.abs(n));
-const nth = n => n + ({ 1: 'st', 2: 'nd', 3: 'rd' }[n] || 'th'); // only ever 1 to 10
-
-function sumLine(t) {
-  if (t.final === null) return esc(t.status) + (t.lateText ? `, ${esc(t.lateText)} late` : '');
-  const raw = t.mark - t.late + t.manual + t.bonus;
-  const parts = [num(t.mark)];
-  if (t.lateMs || t.late) parts.push(`− ${num(t.late)} late`);
-  if (t.manual) parts.push(`${signed(t.manual)} adjustment`);
-  if (t.bonus) parts.push(`+ ${t.bonus} Shiurim`);
-  const limit = raw > 100 ? ' (highest is 100)' : raw < 0 ? ' (lowest is 0)' : '';
-  const credits = t.credits ? `${t.place > 1 ? `${num(t.start)} + ${t.place - 1} = ` : ''}<b>${num(t.credits)} credits</b>` : '<b>0 credits</b> (below 80)';
-  return `${parts.length > 1 || limit ? parts.join(' ') + ' = ' : 'Final mark '}<b>${num(t.final)}</b>${limit}. ${nth(t.place)} completed test: ${credits}`;
-}
-
-function entry(b, t, title) {
-  const k = f => `mark|${b.id}|${t.n}|${f}`;
-  return `<div class="card entry"><h2><span>${title}</span>${t.lateMs ? `<span class="badge bad">Late by ${esc(t.lateText)}</span>` : `<span class="badge">${esc(t.status)}</span>`}</h2>
-    <div class="fields">
-      <label>Mark (%)${field(k('mark'), t.mark, 'type="number" min="0" max="200" step="any" inputmode="decimal"')}</label>
-      <div class="wide"><label for="${esc(k('submitted'))}">Submitted</label><div class="when">${field(k('submitted'), t.submitted, `type="datetime-local" id="${esc(k('submitted'))}"`)}<button type="button" data-now>Now</button></div></div>
-      <label>Adjust (+/−)${field(k('manual'), t.manual || '', 'type="number" min="-200" max="200" step="any" placeholder="0"')}</label>
-      <label>Late deduction${field(k('override'), t.override, `type="number" min="0" max="200" step="any" placeholder="Auto: ${t.autoLate}"`)}</label>
-      <label class="wide">Note (he can see it)${field(k('note'), t.note, 'maxlength="200"')}</label>
-    </div><p class="sum">${sumLine(t)}</p></div>`;
-}
-
-function marksPage() {
-  const people = active();
-  if (!people.length) { main.innerHTML = '<h1>Marks</h1><div class="card">Add bochurim first, on the <a href="#bochurim">Bochurim</a> page.</div>'; return; }
-  const person = data.bochurim.find(b => 'b' + b.id === markView && b.active);
-  if (!person && markView[0] === 'b') markView = 't1';
-  const n = person ? 0 : +markView.slice(1);
-  const test = data.tests[n - 1];
-  main.innerHTML = `<h1>Marks</h1><div class="card"><label>Show<select id="view"><optgroup label="One test, everybody">${data.tests.map(t => `<option value="t${t.n}">${esc(t.name)}</option>`).join('')}</optgroup><optgroup label="One bochur, all tests">${people.map(b => `<option value="b${esc(b.id)}">${esc(b.name)}</option>`).join('')}</optgroup></select></label>
-    <p class="muted small" style="margin:.7rem 0 0">${test ? (test.due ? `Due ${esc(when(test.due))}. ` : 'No due date set, so nothing counts as late. ') : ''}Include the bonus question in the mark. Leave the late deduction blank for the automatic amount, or type 0 to forgive it.</p></div>
-    ${person ? person.tests.map(t => entry(person, t, esc(t.name))).join('') : people.map(b => entry(b, b.tests[n - 1], personLink(b))).join('')}`;
-  $('#view').value = markView;
-  $('#view').onchange = e => {
-    if (!mayLeave()) { e.target.value = markView; return; }
-    pending = {};
-    markView = e.target.value;
-    render();
-  };
+function marksPage(view) {
+  const people = active(), latest = Math.max(1, ...people.flatMap(b => b.tests.filter(t => t.final !== null).map(t => t.n)));
+  const person = people.find(b => b.id === view);
+  if (person) {
+    main.innerHTML = head(esc(person.name), 'All his marks', `<a class="btn" href="#bochur/${esc(person.id)}">${icon('left')}His page</a>`)
+      + `<div class="card flush">${person.tests.map(t => row(person, t, `<strong>${esc(t.name)}</strong>`)).join('')}</div>`;
+    return;
+  }
+  markView = data.tests[view - 1] ? +view : markView || latest;
+  const t = data.tests[markView - 1], done = people.filter(b => b.tests[markView - 1].final !== null).length;
+  main.innerHTML = head('Marks', `${done} of ${people.length} in${t.due ? `. Due ${esc(when(t.due))}` : ''}`)
+    + `<div class="chips" role="group" aria-label="Test">${data.tests.map(x => `<button data-go="marks/${x.n}" aria-pressed="${x === t}">${esc(x.name)}</button>`).join('')}</div>
+    <div class="card flush">${people.map(b => row(b, b.tests[markView - 1], link(b))).join('')}</div>`;
 }
 main.addEventListener('click', e => {
-  if (!('now' in e.target.dataset)) return;
-  const input = e.target.previousElementSibling;
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: data.timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
-  input.value = `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
-  track(input);
+  const go = e.target.closest('[data-go]'), more = e.target.closest('[data-more]');
+  if (go) location.hash = go.dataset.go;
+  if (more) {
+    const r = more.closest('.row'), on = r.classList.toggle('open');
+    more.setAttribute('aria-expanded', on);
+    if (on) open.add(r.dataset.row); else open.delete(r.dataset.row);
+  }
+});
+main.addEventListener('input', e => {
+  if (!e.target.dataset.key?.endsWith('|submitted')) return;
+  const r = e.target.closest('.row');
+  r.classList.toggle('late', !!r.dataset.due && e.target.value > r.dataset.due);
+});
+// Enter goes to the next mark.
+main.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !e.target.closest('.mark')) return;
+  const all = [...main.querySelectorAll('.mark input')];
+  (all[all.indexOf(e.target) + 1] || e.target).focus();
 });
 
-function shiurimPage() {
-  const people = active();
-  if (!people.length) { main.innerHTML = '<h1>Shiurim</h1><div class="card">Add bochurim first, on the <a href="#bochurim">Bochurim</a> page.</div>'; return; }
-  const cols = Array.from({ length: data.tests.length * 2 }, (_, i) => i + 1);
+function shiurimPage(view) {
+  const people = active(), latest = Math.max(1, ...people.flatMap(b => b.shiurim.filter(s => s.done).map(s => s.n)));
+  const cols = people[0]?.shiurim.map(s => s.n) || [];
+  const box = (b, n) => tick(`shiur|${b.id}|${n}`, b.shiurim[n - 1].done, `${b.name}, Shiur ${n}`);
+  if (phone.matches) {
+    shiurView = cols.includes(+view) ? +view : shiurView || latest;
+    main.innerHTML = head('Shiurim', `${people.filter(b => b.shiurim[shiurView - 1].done).length} of ${people.length} did Shiur ${shiurView}. It goes with Test ${Math.ceil(shiurView / 2)}.`)
+      + `<div class="chips" role="group" aria-label="Shiur">${cols.map(n => `<button data-go="shiurim/${n}" aria-pressed="${n === shiurView}">${n}</button>`).join('')}</div>
+      <p style="margin-bottom:.8rem"><button data-all="${shiurView}">Tick everybody</button></p>
+      <div class="card flush ticks">${people.map(b => `<label><span>${esc(b.name)}</span>${box(b, shiurView)}</label>`).join('')}</div>`;
+    return;
+  }
   const pair = n => n % 2 ? 'class="pair"' : '';
-  main.innerHTML = `<h1>Shiurim</h1><p class="muted">Tick each completed Shiur, then save. "All" ticks everybody for that Shiur.</p><div class="card scroll"><table class="grid"><thead>
+  main.innerHTML = head('Shiurim', 'Tick each Shiur he did. Press a number to tick everybody.') + `<div class="card flush"><div class="scroll"><table class="grid"><thead>
     <tr><th></th>${data.tests.map(t => `<th colspan="2" class="pair">${esc(t.name)}</th>`).join('')}<th></th></tr>
-    <tr><th>Shiur</th>${cols.map(n => `<th ${pair(n)}>${n}<br><button type="button" data-all="${n}" aria-label="Tick everybody for Shiur ${n}">All</button></th>`).join('')}<th>Credits</th></tr></thead><tbody>
-    ${people.map(b => `<tr><td>${personLink(b)}</td>${b.shiurim.map(s => `<td ${pair(s.n)}><label>${tick(`shiur|${b.id}|${s.n}`, s.done, `${b.name}, Shiur ${s.n}`)}</label></td>`).join('')}<td>${num(b.shiurCredits)}</td></tr>`).join('')}</tbody></table></div>`;
-  main.querySelectorAll('[data-all]').forEach(btn => btn.onclick = () => {
-    const boxes = [...main.querySelectorAll('.grid input')].filter(i => i.dataset.key.endsWith('|' + btn.dataset.all));
-    const on = boxes.some(i => !i.checked);
-    boxes.forEach(i => { i.checked = on; track(i); });
-  });
+    <tr><th>Shiur</th>${cols.map(n => `<th ${pair(n)}><button data-all="${n}" aria-label="Tick everybody for Shiur ${n}">${n}</button></th>`).join('')}<th>Credits</th></tr></thead><tbody>
+    ${people.map(b => `<tr><td>${link(b)}</td>${cols.map(n => `<td ${pair(n)}><label>${box(b, n)}</label></td>`).join('')}<td>${num(b.shiurCredits)}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
+main.addEventListener('click', e => {
+  const n = e.target.closest('[data-all]')?.dataset.all;
+  if (!n) return;
+  const boxes = [...main.querySelectorAll('[data-key^="shiur|"]')].filter(i => i.dataset.key.endsWith('|' + n));
+  const on = boxes.some(i => !i.checked);
+  boxes.forEach(i => { i.checked = on; track(i); });
+});
 
-function bochurimPage() {
-  const rows = [...data.bochurim].sort((a, b) => b.active - a.active || a.name.localeCompare(b.name));
-  main.innerHTML = `<h1>Bochurim</h1>
-    <form class="card" id="add"><h2>Add bochurim</h2><label>Names, one on each line<textarea name="names" rows="3" required></textarea></label><div class="actions"><button class="primary">Add</button></div></form>
-    <div class="card scroll"><table><thead><tr><th>Name</th><th>Personal code</th><th class="n">Tests</th><th class="n">Shiurim</th><th class="n">Combined</th></tr></thead><tbody>
-    ${rows.map(b => `<tr><td>${personLink(b)}${b.active ? '' : ' <span class="badge">Removed</span>'}</td><td><code>${esc(b.code)}</code></td><td class="n">${b.testsDone}</td><td class="n">${b.shiurimDone}</td><td class="n">${num(b.combined)}</td></tr>`).join('') || '<tr><td colspan="5">Nobody yet.</td></tr>'}</tbody></table>
-    <p class="muted small" style="margin:.7rem 0 0">Each bochur uses his personal code to see his own page. Only give it to him.</p></div>`;
-  $('#add').onsubmit = e => {
-    e.preventDefault();
-    const names = e.target.names.value.split('\n').map(x => x.trim()).filter(Boolean);
-    const taken = names.filter((n, i) => names.indexOf(n) !== i || data.bochurim.some(b => b.name.toLowerCase() === n.toLowerCase()));
-    if (!names.length || taken.length && !confirm(`Already on the list: ${[...new Set(taken)].join(', ')}. Add anyway?`)) return;
-    save(names.map(name => ({ type: 'add', fields: { name } })), `Added ${names.length}.`);
-  };
-}
-
-function breakdown(b) {
-  return `<div class="tiles">${[['Combined credits', b.combined], ['Testing credits', b.testing], ['Shiurim credits', b.shiurCredits]].map(([l, v]) => `<div class="tile"><span>${l}</span><b>${num(v)}</b></div>`).join('')}${b.rank ? `<div class="tile"><span>Rank</span><b>${b.rank}</b></div>` : ''}</div>
-    <div class="card scroll"><h2>Tests</h2><table><thead><tr><th>Test</th><th>Status</th><th>Submitted</th><th class="n">Mark</th><th class="n">Late</th><th class="n">Adjusted</th><th class="n">Shiurim</th><th class="n">Final</th><th class="n">Credits</th></tr></thead><tbody>
-    ${b.tests.map(t => `<tr><td>${esc(t.name)}</td><td>${esc(t.status)}${t.lateText ? `<br><span class="small muted">${esc(t.lateText)}</span>` : ''}</td><td>${esc(when(t.submitted)) || '–'}</td>${t.final === null ? '<td class="n">–</td>'.repeat(6) : `<td class="n">${num(t.mark)}</td><td class="n">${t.late ? '−' + num(t.late) : 0}</td><td class="n">${t.manual ? signed(t.manual).replace(' ', '') : 0}</td><td class="n">+${t.bonus}</td><td class="n"><b>${num(t.final)}</b></td><td class="n"><b>${num(t.credits)}</b></td>`}</tr>`).join('')}</tbody>
-    <tfoot><tr><td colspan="8">Total testing credits</td><td class="n">${num(b.testing)}</td></tr></tfoot></table></div>
-    ${b.testsDone ? `<div class="card"><h2>How the test credits were worked out</h2>${b.tests.filter(t => t.final !== null).map(t => `<p><b>${esc(t.name)}</b><br>${sumLine(t)}${t.note ? `<br><span class="muted">Note: ${esc(t.note)}</span>` : ''}</p>`).join('')}</div>` : ''}
-    <div class="card"><h2>Shiurim</h2><div class="shiurlist">${b.shiurim.map(s => `<div>${s.done ? '✓' : '–'} Shiur ${s.n}<br><span class="small muted">Test ${s.test}${s.done ? '' : ', not completed'}</span>${s.done ? `<br><b>${num(s.credits)}</b> credits` : ''}</div>`).join('')}</div>
-    <p style="margin:.8rem 0 0"><b>${b.shiurimDone} completed: ${num(b.shiurCredits)} credits.</b> The first is worth 0.85, and each one after is worth 0.2 more.</p></div>`;
-}
-
-function bochurPage(id) {
-  const b = data.bochurim.find(x => x.id === id);
-  if (!b) { main.innerHTML = '<div class="card">That bochur was not found.</div>'; return; }
-  const k = f => `bochur|${b.id}||${f}`;
-  main.innerHTML = `<h1>${esc(b.name)}${b.active ? '' : ' (removed)'}</h1>
-    ${b.warnings.length ? `<div class="card notice"><h2>Please check</h2><ul>${b.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
-    <div class="actions" style="margin-bottom:1rem"><button id="edit">Edit marks</button><button id="recode">New personal code</button><button id="toggle">${b.active ? 'Remove' : 'Bring back'}</button></div>
-    ${breakdown(b)}
-    <div class="card"><h2>Details</h2><div class="fields"><label>Name${field(k('name'), b.name, 'required maxlength="100"')}</label><label>ID number (optional)${field(k('number'), b.number)}</label></div><p style="margin:.8rem 0 0">Personal code: <code>${esc(b.code)}</code></p></div>`;
-  $('#edit').hidden = !b.active;
-  $('#edit').onclick = () => { markView = 'b' + b.id; location.hash = '#marks'; };
-  const act = (question, fields, done) => { if (mayLeave() && confirm(question)) save([{ type: 'bochur', id: b.id, fields }], done); };
-  $('#recode').onclick = () => act(`Give ${b.name} a new code? His old one will stop working.`, { newCode: true }, 'New code made.');
-  $('#toggle').onclick = () => b.active ? act(`Remove ${b.name}? His records are kept, and you can bring him back.`, { active: false }, 'Removed.') : act(`Bring back ${b.name}?`, { active: true }, 'Brought back.');
-}
-
-function minePage() {
-  main.innerHTML = `<h1>${esc(mine.bochur.name)}</h1>${breakdown(mine.bochur)}${mine.board ? `<h1>Leaderboard</h1>${board(mine.board)}` : ''}`;
-  wireBoard();
+/** The same page for the bochur himself and for the administrator. */
+function bochurPage(b) {
+  if (!b) return wait('That name was not found.');
+  const rows = data ? null : mine.board;
+  main.innerHTML = `${data ? '' : `<p style="margin-bottom:.8rem"><a class="btn quiet" href="#home">${icon('left')}All names</a></p>`}
+    <section class="cover"><div class="head" style="margin:0 0 1.4rem"><h1>${esc(b.name)}</h1>${data ? `<a class="btn" style="color:var(--text)" href="#marks/${esc(b.id)}">${icon('marks')}Edit marks</a>` : ''}</div>
+      <p class="muted">Credits${b.rank ? `, number ${b.rank} on the leaderboard` : ''}</p>${total(b)}</section>
+    <section class="card flush"><h2>Tests</h2><ul class="tests"><li class="cap"><span></span><span class="v">Mark</span><span class="v">Credits</span></li>
+      ${b.tests.map(t => t.final === null ? `<li class="none"><span>${esc(t.name)}</span><span class="v" style="grid-column:2/-1">${story(t)}</span></li>`
+        : `<li><div><strong>${esc(t.name)}</strong><p>${[story(t, true), esc(t.note)].filter(Boolean).join('<br>')}</p></div><span class="v">${num(t.final)}</span><span class="v ${t.credits ? 'cr' : 'muted'}">${num(t.credits)}</span></li>`).join('')}</ul></section>
+    <section class="card"><h2>Shiurim</h2><div class="bubbles">${b.shiurim.map(s => `<div ${s.done ? 'class="done"' : ''}><b>${s.n}</b>${s.done ? `+${num(s.credits)}` : '<span aria-label="Not done">–</span>'}</div>`).join('')}</div></section>
+    ${rows ? head('Leaderboard', '', sorter()) + board(rows, b.name) : ''}${data ? '' : rules()}`;
+  if (!data) document.title = `${b.name} · Mivtza Tanya`;
 }
 
 function settingsPage() {
   const s = data.settings, k = f => `settings|||${f}`;
-  main.innerHTML = `<h1>Settings</h1>
-    <div class="card"><h2>Tests and deadlines</h2><div class="scroll"><table><tbody>${data.tests.map(t => `<tr><td><label>Test ${t.n} name${field(`test||${t.n}|name`, t.name, 'required maxlength="100" style="min-width:130px"')}</label></td><td><label>Due${field(`test||${t.n}|due`, t.due, 'type="datetime-local"')}</label></td></tr>`).join('')}</tbody></table></div><p class="muted small" style="margin:.7rem 0 0">Times are in the Sheet's time zone: ${esc(data.timeZone)}.</p></div>
-    <div class="card"><h2>Late penalties</h2><div class="fields">
-      <label>Points for each day late${field(k('points'), s.points, 'type="number" min="0" max="200" step="any"')}</label>
-      <label>Maximum deduction (blank for none)${field(k('max'), s.max, 'type="number" min="0" max="200" step="any"')}</label>
-</div>
-      <p class="muted small" style="margin:.7rem 0 0">Any part of a day counts as a whole one. To forgive one late test, type 0 as its late deduction on the Marks page.</p></div>
-    <div class="card"><label class="check">${tick(k('showBoard'), s.showBoard)}Bochurim can see the leaderboard with their personal code</label></div>`;
+  main.innerHTML = `${head('Settings')}
+    <section class="card"><h2>When each test is due</h2><div class="dues">${data.tests.map(t => `<label>${esc(t.name)}${field(`test||${t.n}|due`, t.due, 'type="datetime-local"')}</label>`).join('')}</div></section>
+    <section class="card"><h2>Late tests</h2><div class="pairf">
+      <label>Points off for each day${field(k('points'), s.points, 'type="number" min="0" max="200" step="any" inputmode="decimal"')}</label>
+      <label>The most to take off${field(k('max'), s.max, 'type="number" min="0" max="200" step="any" inputmode="decimal" placeholder="No limit"')}</label></div>
+      <p class="muted small" style="margin-top:.8rem">Part of a day counts as a whole day.</p></section>
+    <section class="card"><label class="switch">Show the leaderboard on the bochurim's pages${tick(k('showBoard'), s.showBoard)}</label></section>
+    ${rules()}
+    <p><button id="signout">Sign out on this device</button></p>`;
+  $('#signout').onclick = () => {
+    if (Object.keys(pending).length) return say('Save or undo your changes first.');
+    forget();
+    location.hash = '#home';
+    render();
+  };
 }
-
-function helpPage() {
-  main.innerHTML = `<h1>Help</h1><div class="card"><h2>What to enter</h2>
-    <p><b>Bochurim:</b> add names once. Each bochur gets a personal code for seeing his own page.</p>
-    <p><b>Settings:</b> set each test's due date and how much a late test loses.</p>
-    <p><b>Marks:</b> pick a test, then type each mark with its bonus question included, and when it was handed in.</p>
-    <p><b>Shiurim:</b> tick what each bochur completed.</p>
-    <p>Everything else is calculated when you press Save. You can also type in the Google Sheet. Reload this page to see changes made there.</p></div>
-    <div class="card"><h2>How credits work</h2>
-    <p><b>Final mark:</b> the mark, minus any late deduction, plus or minus your adjustment, plus 5 for each completed Shiur of that test. The highest is 100.</p>
-    <p><b>Test credits:</b> 80–89 starts at 7, 90–99 at 8.5, and 100 at 10. Each test completed before it adds 1. Tests are counted in test-number order.</p>
-    <p><b>Below 80:</b> earns nothing, but counts as completed, so later tests are worth more. A missed test does not count.</p>
-    <p><b>Shiurim credits:</b> the first is 0.85, and each one after is worth 0.2 more. All 20 earn 55.</p></div>`;
-}
-
-/* ---------- chart details on hover, touch or keyboard ---------- */
-
-const tip = $('#tip');
-function showTip(el) {
-  tip.textContent = el.dataset.tip;
-  tip.hidden = false;
-  const r = el.getBoundingClientRect();
-  tip.style.left = Math.max(8, Math.min(r.left + 20, innerWidth - tip.offsetWidth - 8)) + 'px';
-  tip.style.top = (r.top > tip.offsetHeight + 8 ? r.top - tip.offsetHeight - 4 : r.bottom + 4) + 'px';
-}
-for (const type of ['pointerover', 'focusin']) main.addEventListener(type, e => { const el = e.target.closest('[data-tip]'); if (el) showTip(el); else tip.hidden = true; });
-for (const type of ['pointerleave', 'focusout']) main.addEventListener(type, () => { tip.hidden = true; });
-addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
 
 /* ---------- start ---------- */
 
 render();
-if (window.TANYA_API && token) working('Loading…', loadData);
-else if (window.TANYA_API && code) openMine(code);

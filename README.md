@@ -4,9 +4,9 @@ A website and Google Sheet for running the mivtza: tests, Shiurim, credits and t
 
 - **Google Sheet:** keeps all the information, privately.
 - **Script in the Sheet** (`google/Code.gs`): does every calculation and checks the password.
-- **Website** (this repo, through GitHub Pages): where marks and Shiurim are entered and credits are seen.
+- **Website** (this repo, through GitHub Pages): everybody picks his name to see his credits. The administrator signs in to enter marks and Shiurim.
 
-This repo is public. Never put names, marks, passwords or personal codes in it.
+This repo is public. Never put names, marks or passwords in it.
 
 ## Setting it up (once, on a computer)
 
@@ -17,7 +17,11 @@ This repo is public. Never put names, marks, passwords or personal codes in it.
 5. In Apps Script, choose **Deploy > New deployment**, type **Web app**. Set **Execute as: Me** and **Who has access: Anyone**. Deploy, and copy the web app URL ending in `/exec`.
 6. Put that URL in `config.js`. After it reaches the `main` branch, the site connects within a couple of minutes.
 
-"Anyone" lets the website reach the script. The script gives out nothing without the admin password or a bochur's personal code.
+"Anyone" lets the website reach the script. Anybody with the website link can open any bochur's page. Entering or changing anything needs the admin password.
+
+## Adding or removing a bochur
+
+In the Sheet's **Bochurim** tab, type his name in the next empty row, or untick **Active**. The rest fills in by itself.
 
 ## Changing the script later
 
