@@ -29,7 +29,7 @@ Paste in the new `Code.gs` and save. Then use **Deploy > Manage deployments > Ed
 
 ## Chazan clock
 
-`chazan/` is a separate page, at `/chazan/`: a timer for each part of davening. It has nothing to do with the mivtza or the Sheet. Times that somebody changes stay on that person's device. The parts and their starting times are in the `PARTS` list in `chazan/index.html`.
+`chazan/` is a separate page, at `/chazan/`: a timer for each part of weekday Shacharis, for a minyan or for a yachid. Six quick taps on Home open it. It has nothing to do with the mivtza or the Sheet. Times that somebody changes stay on that person's device. The parts, their starting times and where the times come from are at the `PARTS` list in `chazan/index.html`.
 
 ## Tests
 

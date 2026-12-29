@@ -4,7 +4,7 @@ const test = require('node:test'), assert = require('node:assert/strict');
 const http = require('http'), fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
 const fake = require('./fake-google');
-const root = path.join(__dirname, '..'), types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const root = path.join(__dirname, '..'), types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 test('administrator and bochur, start to finish', async () => {
   const g = fake(); g.setup(); g.storePassword('correct horse');
@@ -21,7 +21,7 @@ test('administrator and bochur, start to finish', async () => {
         r.setHeader('content-type', 'application/json'); setTimeout(() => r.end(JSON.stringify(g.post(body))), body.action === 'save' ? slow : body.quick ? 0 : slowLoad);
       }); return;
     }
-    const f = q.url === '/' ? '/index.html' : q.url.split('?')[0];
+    const f = q.url.split('?')[0].replace(/\/$/, '/index.html');
     if (f === '/config.js') { r.setHeader('content-type', 'text/javascript'); return r.end("window.TANYA_API='/api'"); }
     if (!fs.existsSync(root + f)) { r.statusCode = 404; return r.end(); }
     r.setHeader('content-type', types[path.extname(f)]); r.end(fs.readFileSync(root + f));
@@ -136,7 +136,12 @@ test('administrator and bochur, start to finish', async () => {
     // A new tab is already signed in, until signing out.
     const inNewTab = async selector => { const tab = await context.newPage(); await tab.goto(url); await tab.waitForSelector(selector, { timeout: 8000 }); await tab.close(); };
     await inNewTab('#nav:visible');
+    await go('marks'); for (let i = 0; i < 6; i++) await page.click('#nav a[href="#home"]'); await page.waitForSelector('#go:text("Start")'); await page.goBack(); await page.waitForSelector('#nav:visible');
     await go('settings'); await page.click('#signout'); await page.waitForSelector('.names a'); assert.equal(await page.evaluate(() => 'data' in JSON.parse(localStorage.getItem('tanya-copy'))), false);
+    // Six quick taps on the title, which is Home here, open the chazan clock.
+    const taps = async (selector, n) => { for (let i = 0; i < n; i++) await page.click(selector); };
+    await taps('.title', 5); await page.waitForTimeout(300); assert.equal(await page.isVisible('.names a'), true); await taps('.title', 1); await page.waitForSelector('#go:text("Start")'); assert.match(page.url(), /\/chazan\/$/);
+    await page.goBack(); await page.waitForSelector('.names a');
     await inNewTab('.names a'); await fits('front'); await shot('phone-front');
     await page.click('.names a:has-text("Alef")'); await page.waitForSelector('h1:text("Sample Mendel Alef")');
     assert.equal(await page.locator('#nav:visible, main input, a:has-text("Edit marks")').count(), 0);
