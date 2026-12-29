@@ -25,6 +25,8 @@ async function open(t, options = {}) {
   const url = `http://localhost:${server.address().port}/clock/`;
   await page.goto(url);
   if (!options.offline) await page.clock.pauseAt(new Date(`${options.day || '2026-12-29'}T07:31:00`));
+  assert.equal(await page.getAttribute('[data-mode=yachid]', 'aria-pressed'), 'true', 'it opens for a yachid'); assert.equal(await page.innerText('#total'), options.day ? 'Takes 42:45' : options.offline ? await page.innerText('#total') : 'Takes 39:20');
+  if (!options.offline) await page.click('[data-mode=minyan]');
   const see = async () => [await page.innerText('#name'), await page.innerText('#left')];
   const pass = async s => { await page.clock.runFor(s * 1000); };
   const row = name => page.locator('#edit tbody tr').nth(PARTS.indexOf(name));

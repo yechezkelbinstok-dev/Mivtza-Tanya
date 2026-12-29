@@ -79,7 +79,7 @@ button { background: none; border: 0; cursor: pointer; touch-action: manipulatio
 </head>
 <body>
 <div id="top"><span id="clock"></span><button id="over" hidden>Start over</button><button id="change">Change times</button>
-  <div id="mode"><button data-mode="minyan">Minyan</button><button data-mode="yachid">Yachid</button></div></div>
+  <div id="mode"><button data-mode="yachid">Yachid</button><button data-mode="minyan">Minyan</button></div></div>
 <div id="now"><div id="fill"></div>
   <h1 id="name" lang="he" dir="rtl"></h1>
   <div id="left" role="timer"></div>
@@ -118,7 +118,7 @@ const read = key => { try { return JSON.parse(localStorage.getItem(key)); } catc
 const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private window: works until it is closed */ } };
 
 // Each way has its own times. What is changed is kept on this device: seconds, stop after, and share (how much of the total it gets, next to the others).
-let mode = read('chazan-mode') === 'yachid' ? 'yachid' : 'minyan', mine, parts;
+let mode = read('chazan-mode') === 'minyan' ? 'minyan' : 'yachid', mine, parts;
 function load() {
   mine = read('chazan-' + mode) || {};
   parts = PARTS.map(([id, name, seconds, when = '']) => ({ id, name, when, seconds: mine[id]?.[0] ?? seconds, stop: mine[id]?.[1] ?? false, share: mine[id]?.[2] ?? seconds }));
