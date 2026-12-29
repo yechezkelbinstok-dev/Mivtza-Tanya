@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>Chazan Clock</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html { color-scheme: dark; -webkit-text-size-adjust: 100%; }
+body { height: 100dvh; display: flex; flex-direction: column; background: #000; color: #fff; font: 17px/1.35 system-ui, sans-serif; font-variant-numeric: tabular-nums; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); user-select: none; -webkit-user-select: none; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; touch-action: manipulation; }
+:focus-visible { outline: 3px solid #6db3ff; outline-offset: -3px; }
+
+#top { flex: none; display: flex; justify-content: space-between; align-items: center; height: 52px; padding-left: 18px; color: #b5b5b5; }
+#top button { height: 52px; padding: 0 18px; color: #6db3ff; }
+
+/* what is being said now: the colour drains away as the time runs out */
+#now { flex: none; position: relative; overflow: hidden; text-align: center; padding: 2.6vh 12px 2.2vh; background: #161616; }
+#fill { position: absolute; inset: 0; background: #14692f; transform-origin: right; transition: transform .25s linear; }
+#now.soon #fill { background: #7d5a00; }
+#now.last #fill, #now.over #fill { background: #a51d1d; }
+#now > :not(#fill) { position: relative; }
+#name { font-size: clamp(38px, 13vw, 84px); line-height: 1.2; font-weight: 700; }
+#left { font-size: clamp(84px, 31vw, 230px); line-height: 1; font-weight: 600; letter-spacing: -.03em; }
+#next { min-height: 1.4em; font-size: 22px; margin-top: .3em; }
+#info { display: flex; justify-content: space-between; padding: 10px 18px; color: #b5b5b5; }
+
+#keys { flex: none; display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 8px; padding: 0 12px 12px; }
+#keys button { height: 64px; border-radius: 6px; background: #2b2b2b; font-size: 19px; }
+#keys #go { background: #fff; color: #000; font-weight: 700; font-size: 22px; }
+#keys button:active { opacity: .7; } #keys button:disabled { color: #6b6b6b; }
+
+#list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; padding: 0; border-top: 1px solid #333; overscroll-behavior: contain; }
+#list button.part { width: 100%; min-height: 52px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 18px; border-bottom: 1px solid #242424; font-size: 21px; text-align: start; }
+#list .part span + span { color: #b5b5b5; font-size: 18px; direction: ltr; }
+#list .said, #list .said span + span, #list .skip, #list .skip span + span { color: #757575; }
+#list [aria-current] { background: #2b2b2b; font-weight: 700; } #list [aria-current] span + span { color: #fff; }
+
+/* changing the times */
+#edit { flex: 1; min-height: 0; overflow-y: auto; }
+#edit > p { padding: 4px 18px 14px; color: #b5b5b5; max-width: 44em; }
+#edit table { width: 100%; border-collapse: collapse; }
+#edit th { position: sticky; top: 0; z-index: 1; background: #000; color: #b5b5b5; font-weight: 400; font-size: 15px; padding: 6px 0; box-shadow: 0 1px #333; }
+#edit th:first-child { width: 100px; padding-left: 12px; } #edit th:nth-child(2) { width: 166px; }
+#edit td { border-bottom: 1px solid #242424; padding: 5px 0; text-align: center; } #edit td:first-child { padding-left: 12px; }
+#edit td:last-child { text-align: right; padding: 5px 18px 5px 4px; font-size: 20px; line-height: 1.2; }
+#edit .time { display: inline-flex; }
+#edit .time button { width: 48px; height: 48px; font-size: 26px; background: #2b2b2b; } #edit .time button:first-child { border-radius: 6px 0 0 6px; } #edit .time button:last-child { border-radius: 0 6px 6px 0; }
+#edit .time input { width: 68px; height: 48px; text-align: center; font-size: 20px; border: 0; border-radius: 0; background: #1c1c1c; user-select: text; -webkit-user-select: text; }
+#edit label { display: grid; place-items: center; height: 48px; cursor: pointer; }
+#edit input[type=checkbox] { width: 26px; height: 26px; accent-color: #6db3ff; }
+#edit .skip td:last-child { color: #757575; }
+@media (max-width: 400px) { #edit th:first-child { width: 66px; padding-left: 8px; } #edit th:nth-child(2) { width: 150px; } #edit .time button { width: 42px; } #edit .time input { width: 60px; } #edit td:last-child { padding-right: 14px; font-size: 18px; white-space: nowrap; } }
+
+/* sideways, or on a computer: the clock beside the list */
+@media (min-aspect-ratio: 1/1) and (min-width: 640px) {
+  body:not(.editing) { display: grid; grid-template: 52px 1fr auto auto / minmax(0, 1fr) minmax(240px, 32vw); }
+  #top { grid-column: 1 / -1; }
+  #now { display: flex; flex-direction: column; justify-content: center; padding-block: 0; --tall: calc(100dvh - 172px); }
+  #name { font-size: min(9vw, var(--tall) * .19); } #left { font-size: min(22vw, var(--tall) * .5); } #next { font-size: min(4vw, var(--tall) * .1); }
+  #list { grid-area: 2 / 2 / 5 / 3; border-top: 0; border-left: 1px solid #333; }
+  .editing #edit table, .editing #edit > p { max-width: 640px; margin-inline: auto; }
+}
+@media (prefers-reduced-motion: reduce) { #fill { transition: none; } }
+</style>
+</head>
+<body>
+<div id="top"><span id="clock"></span><button id="over" hidden>Start over</button><button id="change">Change times</button></div>
+<div id="now"><div id="fill"></div>
+  <h1 id="name" lang="he" dir="rtl"></h1>
+  <div id="left" role="timer"></div>
+  <div id="next" lang="he" dir="rtl"></div></div>
+<div id="info"><span id="total"></span><span id="ends"></span></div>
+<div id="keys"><button id="back">Back</button><button id="go"></button><button id="skip">Next</button></div>
+<ol id="list" lang="he" dir="rtl"></ol>
+<div id="edit" hidden>
+  <p>Each part starts by itself when the one before it is over. Tick <b>Stop after</b> and the clock waits there until you tap. Type a time without the colon: 230 is 2:30. A part set to 0:00 is skipped.</p>
+  <table><thead><tr><th>Stop after</th><th id="sum"></th><th></th></tr></thead><tbody></tbody></table>
+</div>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+// The parts, each with a starting time in seconds. Whatever is changed on this device replaces the time.
+const PARTS = [['הודו', 150], ['ברוך שאמר', 60], ['אשרי', 120], ["הללוי-ה א'", 45], ["הללוי-ה ב'", 60], ["הללוי-ה ג'", 50], ["הללוי-ה ד'", 30], ["הללוי-ה ה'", 30],
+  ["ברוך ה'", 20], ['ויברך דוד', 75], ['אז ישיר', 105], ['ישתבח', 40], ['ברכו', 150], ['אהבת עולם', 75], ['שמע', 180], ['ויציב', 60], ['תהלות לא-ל', 40], ['עמידה', 360], ['חזרת הש"ץ', 420]];
+const read = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private window: works until it is closed */ } };
+
+const mine = read('chazan-times') || {};
+const parts = PARTS.map(([name, seconds]) => ({ name, seconds: mine[name]?.[0] ?? seconds, stop: mine[name]?.[1] ?? false }));
+
+/* Where we are. Everything is worked out from the time of day, so a locked phone or a reload never loses the place.
+   at: which part. since: when it started, or null when not running. spent: time in it before that. before: time in the parts already said. */
+const fresh = () => ({ at: following(-1), since: null, spent: 0, before: 0, begun: false, done: false, touched: 0 });
+const following = i => parts.findIndex((p, j) => j > i && p.seconds > 0);
+const previous = i => parts.findLastIndex((p, j) => j < i && p.seconds > 0);
+let now = read('chazan-now');
+if (!parts[now?.at] || Date.now() - now.touched > 3 * 3600e3) now = fresh();
+
+const length = i => parts[i].seconds * 1000;
+const spent = () => now.spent + (now.since === null ? 0 : Date.now() - now.since);
+const waiting = () => now.since !== null && spent() >= length(now.at);
+const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const keep = () => { now.touched = Date.now(); write('chazan-now', now); };
+
+function finish() { now.before += spent(); Object.assign(now, { since: null, spent: 0, done: true }); awake(); keep(); }
+function goTo(i) {
+  if (i < 0) return finish();
+  const running = now.since !== null;
+  now.before += spent();
+  Object.assign(now, { at: i, spent: 0, since: running ? Date.now() : null, done: false });
+  keep();
+}
+/** Moves on by itself through every part whose time is up, unless it is set to stop there. */
+function moveOn() {
+  while (waiting() && !parts[now.at].stop) {
+    const ended = Date.now() - (spent() - length(now.at)), next = following(now.at);
+    now.before += length(now.at);
+    if (next < 0) { Object.assign(now, { since: null, spent: 0, done: true }); awake(); }
+    else Object.assign(now, { at: next, spent: 0, since: ended });
+    keep();
+  }
+}
+
+/* The screen stays on while the clock runs. */
+let lock = null;
+async function awake() {
+  try {
+    if (now.since !== null && !lock && document.visibilityState === 'visible') { lock = await navigator.wakeLock.request('screen'); lock.onrelease = () => { lock = null; }; if (now.since === null) lock.release(); }
+    else if (now.since === null && lock) await lock.release();
+  } catch { /* not allowed, such as when the battery is low */ }
+}
+document.addEventListener('visibilitychange', () => { awake(); show(); });
+
+let shown = null;
+function show() {
+  moveOn();
+  const p = parts[now.at], gone = spent(), full = length(now.at), over = waiting(), next = following(now.at), idle = !now.begun;
+  const left = full - gone, share = now.done || !full ? 0 : Math.max(0, left / full);
+  $('#clock').textContent = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  $('#name').textContent = now.done ? 'סיום' : p.name;
+  $('#left').textContent = now.done ? clock(Math.round(now.before / 1000)) : over ? '+' + clock(Math.floor(-left / 1000)) : clock(Math.ceil(left / 1000));
+  $('#next').textContent = now.done || next < 0 ? '' : 'הבא: ' + parts[next].name;
+  $('#now').className = now.done ? '' : over ? 'over' : share < .15 ? 'last' : share < .35 ? 'soon' : '';
+  $('#fill').style.transform = `scaleX(${now.done || idle ? 0 : over ? 1 : share})`;
+  const rest = parts.reduce((t, x, i) => i > now.at ? t + x.seconds * 1000 : t, now.done ? 0 : Math.max(0, left));
+  $('#total').textContent = now.done ? 'Total time' : idle ? `Takes ${clock(Math.round(rest / 1000))}` : `So far ${clock(Math.floor((now.before + gone) / 1000))}`;
+  $('#ends').textContent = now.done ? 'Finished' : `Ends ${new Date(Date.now() + rest).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+  $('#go').textContent = now.done ? 'Start again' : idle ? 'Start' : over ? next < 0 ? 'Finish' : 'Start next' : now.since === null ? 'Continue' : 'Pause';
+  $('#over').hidden = !$('#edit').hidden || !now.begun || now.since !== null || now.done;
+  $('#back').disabled = now.done || idle && previous(now.at) < 0;
+  $('#skip').disabled = now.done || over;
+  const state = now.at + '|' + now.done;
+  if (state !== shown) {
+    shown = state;
+    [...$('#list').children].forEach((li, i) => {
+      const b = li.firstChild;
+      b.classList.toggle('said', now.done || i < now.at);
+      if (i === now.at && !now.done) { b.setAttribute('aria-current', 'step'); $('#list').scrollTo({ top: li.offsetTop - $('#list').offsetTop - 1 }); } else b.removeAttribute('aria-current');
+    });
+  }
+}
+
+function drawList() {
+  $('#list').innerHTML = parts.map((p, i) => `<li><button class="part ${p.seconds ? '' : 'skip'}" data-i="${i}" ${p.seconds ? '' : 'disabled'}><span>${p.name}</span><span>${p.seconds ? clock(p.seconds) + (p.stop ? ', then stop' : '') : 'skipped'}</span></button></li>`).join('');
+  shown = null;
+}
+
+$('#go').onclick = () => {
+  if (now.done) { now = fresh(); }
+  if (waiting()) goTo(following(now.at));
+  else if (now.since !== null) Object.assign(now, { spent: spent(), since: null });
+  else Object.assign(now, { since: Date.now(), begun: true });
+  keep(); awake(); show();
+};
+$('#skip').onclick = () => { goTo(following(now.at)); show(); };
+$('#back').onclick = () => { const i = previous(now.at); goTo(i < 0 ? now.at : i); show(); };
+$('#over').onclick = () => { now = fresh(); keep(); show(); };
+$('#list').onclick = e => { const b = e.target.closest('[data-i]'); if (b) { goTo(+b.dataset.i); show(); } };
+
+/* ---------- changing the times ---------- */
+
+$('#edit tbody').innerHTML = parts.map((p, i) => `<tr data-i="${i}"><td><label><input type="checkbox" ${p.stop ? 'checked' : ''} aria-label="Stop after ${p.name.replace(/"/g, '&quot;')}"></label></td>
+  <td><span class="time"><button data-by="-5" aria-label="5 seconds less">−</button><input inputmode="numeric" autocomplete="off" value="${clock(p.seconds)}" aria-label="Time for ${p.name.replace(/"/g, '&quot;')}"><button data-by="5" aria-label="5 seconds more">+</button></span></td>
+  <td lang="he" dir="rtl">${p.name}</td></tr>`).join('');
+
+function changed(i) {
+  const p = parts[i], row = $('#edit tbody').children[i];
+  mine[p.name] = [p.seconds, p.stop];
+  write('chazan-times', mine);
+  row.classList.toggle('skip', !p.seconds);
+  $('#sum').textContent = `Total ${clock(parts.reduce((t, x) => t + x.seconds, 0))}`;
+}
+function setTime(row, seconds) {
+  const i = +row.dataset.i;
+  // At least one part has to stay.
+  if (!seconds && parts.every((p, j) => j === i || !p.seconds)) seconds = 5;
+  parts[i].seconds = Math.min(5999, Math.max(0, seconds));
+  row.querySelector('.time input').value = clock(parts[i].seconds);
+  changed(i);
+}
+const typed = v => { const d = v.replace(/\D/g, '').slice(-4).padStart(3, '0'); return [+d.slice(0, -2), d.slice(-2)]; };
+let hold;
+const step = b => { const row = b.closest('tr'), s = parts[row.dataset.i].seconds, by = +b.dataset.by; setTime(row, by > 0 ? Math.floor(s / 5) * 5 + 5 : Math.ceil(s / 5) * 5 - 5); };
+$('#edit').addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-by]');
+  if (!b) return;
+  delete b.dataset.held;
+  hold = setTimeout(() => { hold = setInterval(step, 90, b); b.dataset.held = 1; }, 450);
+});
+for (const end of ['pointerup', 'pointercancel', 'pointerleave']) $('#edit').addEventListener(end, () => { clearTimeout(hold); clearInterval(hold); });
+$('#edit').addEventListener('contextmenu', e => { if (e.target.closest('[data-by]')) e.preventDefault(); });
+$('#edit').addEventListener('click', e => { const b = e.target.closest('[data-by]'); if (!b) return; if (b.dataset.held) delete b.dataset.held; else step(b); });
+$('#edit').addEventListener('focusin', e => { if (e.target.inputMode) e.target.select(); });
+$('#edit').addEventListener('input', e => {
+  if (!e.target.inputMode) return;
+  const [m, s] = typed(e.target.value);
+  e.target.value = `${m}:${s}`;
+});
+$('#edit').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.inputMode) e.target.blur(); });
+$('#edit').addEventListener('change', e => {
+  const row = e.target.closest('tr');
+  if (e.target.type === 'checkbox') { parts[row.dataset.i].stop = e.target.checked; changed(+row.dataset.i); }
+  else { const [m, s] = typed(e.target.value); setTime(row, m * 60 + +s); }
+});
+$('#change').onclick = () => {
+  const on = $('#edit').hidden;
+  document.activeElement?.blur();
+  document.body.classList.toggle('editing', on);
+  $('#edit').hidden = !on;
+  for (const id of ['now', 'info', 'keys', 'list']) $('#' + id).hidden = on;
+  if (on) $('#over').hidden = true;
+  $('#change').textContent = on ? 'Done' : 'Change times';
+  if (on) return;
+  // Changing the times before starting begins from the first part again; the part being said now is never skipped away.
+  if (!now.begun) now = fresh();
+  else if (!now.done && !parts[now.at].seconds) goTo(following(now.at));
+  drawList(); show();
+};
+
+parts.forEach((p, i) => { if (!p.seconds) $('#edit tbody').children[i].classList.add('skip'); });
+$('#sum').textContent = `Total ${clock(parts.reduce((t, x) => t + x.seconds, 0))}`;
+drawList(); show(); awake();
+setInterval(() => { if ($('#edit').hidden) show(); else moveOn(); }, 200);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
