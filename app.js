@@ -239,14 +239,6 @@ function update(old, next) {
 addEventListener('hashchange', () => { failed = ''; render(); scrollTo(0, 0); });
 phone.addEventListener('change', () => render());
 
-// Six quick taps on Home, or on the title of the front page, open the chazan clock.
-let taps = [];
-document.addEventListener('click', e => {
-  if (!e.target.closest('a[href="#home"], .title')) return;
-  taps = [...taps.filter(t => Date.now() - t < 4000), Date.now()];
-  if (taps.length === 6) { taps = []; location.href = 'chazan/'; }
-});
-
 function render() {
   const [page, id] = location.hash.slice(1).split('/');
   const admin = !!(data && token);

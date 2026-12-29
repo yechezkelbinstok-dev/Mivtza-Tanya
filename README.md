@@ -27,14 +27,10 @@ In the Sheet's **Bochurim** tab, type his name in the next empty row, or untick 
 
 Paste in the new `Code.gs` and save. Then use **Deploy > Manage deployments > Edit > Version: New version > Deploy**. This keeps the same URL.
 
-## Chazan clock
-
-`chazan/` is a separate page, at `/chazan/`: a timer for each part of weekday Shacharis, for a minyan or for a yachid. Six quick taps on Home open it. It has nothing to do with the mivtza or the Sheet. Times that somebody changes stay on that person's device. The parts, their starting times and where the times come from are at the `PARTS` list in `chazan/index.html`.
-
 ## Tests
 
 ```bash
 node --test tests/*.test.js
 ```
 
-The website and chazan clock tests need Playwright. The tests use a stand-in for Google Sheets, not Google itself.
+The website test needs Playwright. The tests use a stand-in for Google Sheets, not Google itself.
