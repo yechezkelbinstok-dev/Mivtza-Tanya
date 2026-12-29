@@ -50,6 +50,7 @@ button { background: none; border: 0; cursor: pointer; touch-action: manipulatio
 #edit table { width: 100%; border-collapse: collapse; }
 #edit th { position: sticky; top: 0; z-index: 1; background: #000; color: #b5b5b5; font-weight: 400; font-size: 15px; padding: 6px 0; box-shadow: 0 1px #333; }
 #edit th:first-child { width: 100px; padding-left: 12px; } #edit th:nth-child(2) { width: 166px; }
+#edit th input { font-weight: 700; } #edit th:last-child { text-align: right; padding-right: 18px; font-size: 20px; font-weight: 700; color: #fff; }
 #edit td { border-bottom: 1px solid #242424; padding: 5px 0; text-align: center; } #edit td:first-child { padding-left: 12px; }
 #edit td:last-child { text-align: right; padding: 5px 18px 5px 4px; font-size: 20px; line-height: 1.2; }
 #edit .time { display: inline-flex; }
@@ -58,7 +59,7 @@ button { background: none; border: 0; cursor: pointer; touch-action: manipulatio
 #edit label { display: grid; place-items: center; height: 48px; cursor: pointer; }
 #edit input[type=checkbox] { width: 26px; height: 26px; accent-color: #6db3ff; }
 #edit .skip td:last-child { color: #757575; }
-@media (max-width: 400px) { #edit th:first-child { width: 66px; padding-left: 8px; } #edit th:nth-child(2) { width: 150px; } #edit .time button { width: 42px; } #edit .time input { width: 60px; } #edit td:last-child { padding-right: 14px; font-size: 18px; white-space: nowrap; } }
+@media (max-width: 400px) { #edit th:first-child { width: 66px; padding-left: 8px; } #edit th:nth-child(2) { width: 150px; } #edit .time button { width: 42px; } #edit .time input { width: 60px; } #edit td:last-child { padding-right: 14px; font-size: 18px; white-space: nowrap; } #edit th:last-child { padding-right: 14px; } #edit .time input { font-size: 18px; } }
 
 /* sideways, or on a computer: the clock beside the list */
 @media (min-aspect-ratio: 1/1) and (min-width: 640px) {
@@ -82,20 +83,24 @@ button { background: none; border: 0; cursor: pointer; touch-action: manipulatio
 <div id="keys"><button id="back">Back</button><button id="go"></button><button id="skip">Next</button></div>
 <ol id="list" lang="he" dir="rtl"></ol>
 <div id="edit" hidden>
-  <p>Each part starts by itself when the one before it is over. Tick <b>Stop after</b> and the clock waits there until you tap. Type a time without the colon: 230 is 2:30. A part set to 0:00 is skipped.</p>
-  <table><thead><tr><th>Stop after</th><th id="sum"></th><th></th></tr></thead><tbody></tbody></table>
+  <p>Set the <b>Total</b> and it is split between the parts by how long each one takes. You can still change any part. Tick <b>Stop after</b> and the clock waits there until you tap. Type 230 for 2:30. A part set to 0:00 is skipped.</p>
+  <table><thead><tr id="sum"><th>Stop after</th><th><span class="time"><button data-by="-60" aria-label="1 minute less">−</button><input inputmode="numeric" autocomplete="off" aria-label="Total time"><button data-by="60" aria-label="1 minute more">+</button></span></th><th>Total</th></tr></thead><tbody></tbody></table>
 </div>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
-// The parts, each with a starting time in seconds. Whatever is changed on this device replaces the time.
-const PARTS = [['הודו', 150], ['ברוך שאמר', 60], ['אשרי', 120], ["הללוי-ה א'", 45], ["הללוי-ה ב'", 60], ["הללוי-ה ג'", 50], ["הללוי-ה ד'", 30], ["הללוי-ה ה'", 30],
-  ["ברוך ה'", 20], ['ויברך דוד', 75], ['אז ישיר', 105], ['ישתבח', 40], ['ברכו', 150], ['אהבת עולם', 75], ['שמע', 180], ['ויציב', 60], ['תהלות לא-ל', 40], ['עמידה', 360], ['חזרת הש"ץ', 420]];
+/* The parts, each with the seconds it takes when they take 32 minutes together. A different total is split the same way.
+   From the times a chazan gives for a Nusach Sefard minyan (shulpolitics.com, "Naitz Waits for No Man"): הודו to ברכו 11 minutes, to ויציב 6,
+   to תהלות 1½, to עמידה ½, עמידה 7 and חזרת הש"ץ 6. His other schedule gives שמע 3 of every 5 minutes between ברכו and ויציב.
+   Inside those, each part has its share of the words in the Chabad weekday siddur. */
+const PARTS = [['הודו', 195], ['ברוך שאמר', 85], ['אשרי', 55], ["הללוי-ה א'", 25], ["הללוי-ה ב'", 45], ["הללוי-ה ג'", 35], ["הללוי-ה ד'", 20], ["הללוי-ה ה'", 15],
+  ["ברוך ה'", 10], ['ויברך דוד', 65], ['אז ישיר', 75], ['ישתבח', 40], ['ברכו', 95], ['אהבת עולם', 45], ['שמע', 215], ['ויציב', 90], ['תהלות לא-ל', 30], ['עמידה', 420], ['חזרת הש"ץ', 360]];
 const read = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private window: works until it is closed */ } };
 
 const mine = read('chazan-times') || {};
-const parts = PARTS.map(([name, seconds]) => ({ name, seconds: mine[name]?.[0] ?? seconds, stop: mine[name]?.[1] ?? false }));
+// share: how much of the total this part gets, next to the others.
+const parts = PARTS.map(([name, seconds]) => ({ name, seconds: mine[name]?.[0] ?? seconds, stop: mine[name]?.[1] ?? false, share: mine[name]?.[2] ?? seconds }));
 
 /* Where we are. Everything is worked out from the time of day, so a locked phone or a reload never loses the place.
    at: which part. since: when it started, or null when not running. spent: time in it before that. before: time in the parts already said. */
@@ -194,22 +199,40 @@ $('#edit tbody').innerHTML = parts.map((p, i) => `<tr data-i="${i}"><td><label><
 
 function changed(i) {
   const p = parts[i], row = $('#edit tbody').children[i];
-  mine[p.name] = [p.seconds, p.stop];
+  mine[p.name] = [p.seconds, p.stop, p.share];
   write('chazan-times', mine);
   row.classList.toggle('skip', !p.seconds);
-  $('#sum').textContent = `Total ${clock(parts.reduce((t, x) => t + x.seconds, 0))}`;
+  $('#sum input').value = clock(total());
+}
+const total = () => parts.reduce((t, p) => t + p.seconds, 0);
+/** Splits a total between the parts that are not skipped, in steps of 5 seconds, so that they add up to exactly that total. */
+function setTotal(seconds) {
+  seconds = Math.min(180 * 60, Math.max(10 * 60, seconds));
+  const on = parts.filter(p => p.seconds), all = on.reduce((t, p) => t + p.share, 0), exact = p => seconds * p.share / all;
+  for (const p of on) p.seconds = Math.max(5, Math.floor(exact(p) / 5) * 5);
+  let left = seconds - total();
+  for (const p of [...on].sort((a, b) => exact(b) - b.seconds - exact(a) + a.seconds)) if (left >= 5) { p.seconds += 5; left -= 5; }
+  on.reduce((a, b) => b.seconds > a.seconds ? b : a).seconds += left;
+  parts.forEach((p, i) => { p.seconds = Math.min(5999, p.seconds); $('#edit tbody').children[i].querySelector('.time input').value = clock(p.seconds); changed(i); });
 }
 function setTime(row, seconds) {
   const i = +row.dataset.i;
   // At least one part has to stay.
   if (!seconds && parts.every((p, j) => j === i || !p.seconds)) seconds = 5;
   parts[i].seconds = Math.min(5999, Math.max(0, seconds));
+  // A part that was changed keeps its size next to the others when the total is changed after it.
+  const rest = parts.filter((p, j) => j !== i && p.seconds), sum = key => rest.reduce((t, p) => t + p[key], 0);
+  if (parts[i].seconds && rest.length) parts[i].share = parts[i].seconds * sum('share') / sum('seconds');
   row.querySelector('.time input').value = clock(parts[i].seconds);
   changed(i);
 }
 const typed = v => { const d = v.replace(/\D/g, '').slice(-4).padStart(3, '0'); return [+d.slice(0, -2), d.slice(-2)]; };
 let hold;
-const step = b => { const row = b.closest('tr'), s = parts[row.dataset.i].seconds, by = +b.dataset.by; setTime(row, by > 0 ? Math.floor(s / 5) * 5 + 5 : Math.ceil(s / 5) * 5 - 5); };
+const step = b => {
+  const row = b.closest('tr'), whole = row.id === 'sum', by = +b.dataset.by, s = whole ? total() : parts[row.dataset.i].seconds;
+  const to = (by > 0 ? Math.floor(s / by) : Math.ceil(s / -by) * -1) * by + by;
+  if (whole) setTotal(to); else setTime(row, to);
+};
 $('#edit').addEventListener('pointerdown', e => {
   const b = e.target.closest('[data-by]');
   if (!b) return;
@@ -221,14 +244,18 @@ $('#edit').addEventListener('contextmenu', e => { if (e.target.closest('[data-by
 $('#edit').addEventListener('click', e => { const b = e.target.closest('[data-by]'); if (!b) return; if (b.dataset.held) delete b.dataset.held; else step(b); });
 $('#edit').addEventListener('focusin', e => { if (e.target.inputMode) e.target.select(); });
 $('#edit').addEventListener('input', e => {
-  if (!e.target.inputMode) return;
+  if (!e.target.inputMode || e.target.closest('#sum')) return;
   const [m, s] = typed(e.target.value);
   e.target.value = `${m}:${s}`;
 });
 $('#edit').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.inputMode) e.target.blur(); });
 $('#edit').addEventListener('change', e => {
   const row = e.target.closest('tr');
-  if (e.target.type === 'checkbox') { parts[row.dataset.i].stop = e.target.checked; changed(+row.dataset.i); }
+  if (row.id === 'sum') {
+    // 35 is 35 minutes, and 3530 or 35:30 is 35 and a half.
+    const v = e.target.value, d = v.replace(/\D/g, ''), [m, s] = v.includes(':') || d.length > 3 ? typed(v) : [+d, 0];
+    if (d) setTotal(m * 60 + +s); else e.target.value = clock(total());
+  } else if (e.target.type === 'checkbox') { parts[row.dataset.i].stop = e.target.checked; changed(+row.dataset.i); }
   else { const [m, s] = typed(e.target.value); setTime(row, m * 60 + +s); }
 });
 $('#change').onclick = () => {
@@ -247,7 +274,7 @@ $('#change').onclick = () => {
 };
 
 parts.forEach((p, i) => { if (!p.seconds) $('#edit tbody').children[i].classList.add('skip'); });
-$('#sum').textContent = `Total ${clock(parts.reduce((t, x) => t + x.seconds, 0))}`;
+$('#sum input').value = clock(total());
 drawList(); show(); awake();
 setInterval(() => { if ($('#edit').hidden) show(); else moveOn(); }, 200);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
