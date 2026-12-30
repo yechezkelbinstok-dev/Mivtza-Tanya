@@ -8,6 +8,8 @@ A website and Google Sheet for running the mivtza: tests, Shiurim, credits and t
 
 This repo is public. Never put names, marks or passwords in it.
 
+What was decided, what is still open and how it works inside: [HANDOFF.md](HANDOFF.md).
+
 ## Setting it up (once, on a computer)
 
 1. Open the Google Sheet. Under **File > Settings**, check that the time zone is right.
